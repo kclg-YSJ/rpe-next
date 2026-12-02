@@ -17,10 +17,12 @@
 
 | 能力 | 做法 |
 | --- | --- |
-| 导出谱面 / 视频落地 | 网页用 `<a download href="blob:…">` 导出，WebView 存不了 blob。由 `app-shell/native-bridge.js` 拦截，分块交给 `MainActivity` 写入 `下载/RePhiEditNext/` |
+| 导出谱面 / 视频落地 | 谱面走 `window.rpenChartExport`（与 Electron 预加载同款接口），其余下载由 `app-shell/native-bridge.js` 拦截，分块交给 `MainActivity` 写入 `下载/RePhiEditNext/`；再加 `DownloadListener` 与 0 字节校验兜底 |
+| 系统栏适配 | targetSdk 35 在 Android 15 强制 edge-to-edge；`MainActivity` 用 `WindowInsets` 给内容区留出状态栏 / 导航栏 / 刘海 / 键盘高度，顶栏按钮不再被状态栏盖住 |
 | 桌面宽度排版 | 编辑器是为 1280px 宽设计的；手机横屏只有 ~360px 高，按窄屏重排会把时间轴压成 0 高。改成声明 1280 宽并整体缩放 |
 | 强制横屏 | `screenOrientation="sensorLandscape"` |
 | 返回键 | 先关弹窗 → 回谱面库 → 才退出 |
+| 恢复备份导出 | 「设置 → 存储 → 恢复管理」可把自动保存草稿直接导出为 PEZ |
 | 手指拖动时间轴 | 上游只支持滚轮，见下方“对上游的改动” |
 
 ## 安装
@@ -71,7 +73,7 @@ cd android && ./gradlew assembleDebug
 
 ## 对上游的改动
 
-分支上只改了 4 个文件，全部是为了触屏手势：
+分支上只改了 5 个网页/壳文件：4 个是触屏手势，1 个是恢复备份导出：
 
 | 文件 | 改动 |
 | --- | --- |
@@ -79,6 +81,7 @@ cd android && ./gradlew assembleDebug
 | `src/ui/timeline.mjs` | 音符画布接入手势；新增 `onSeekBeat` 钩子 |
 | `src/ui/event-interaction.mjs` | 事件画布接入手势 |
 | `src/ui/app.mjs` | 把 `onSeekBeat` 接到 `seekBeat()` |
+| `src/ui/storage-panel.mjs` | 「恢复管理」每条草稿新增导出 PEZ |
 
 原有鼠标行为（滚轮滚动、框选、拖动物件）完全不变 —— 手势代码只在 `pointerType === 'touch'` 时生效。
 
@@ -106,5 +109,11 @@ cd android && ./gradlew assembleDebug
   console 报错 0、未捕获异常 0（`tools/smoke.mjs`）
 - 真实触摸事件：拖动 192px → 播放头移动 0.32s（缩放 600px/s，数值精确）；
   轻点放置音符 0→1；选中 Tap 后拖动只平移不放音符（`tools/touch-pan-test.mjs`）
-- APK 结构：`aapt2 dump badging` 校验包名/版本/权限，`apksigner verify` 校验 v2 签名
-- **未在真机上长期使用**：真机安装与手感仍需自己确认
+- 保存桥回归（Node，`tools/probe-bridge.mjs`）：1.2 MB 谱面经 `rpenChartExport` 字节一致、
+  `<a download blob:>` 点击被拦截、0 字节请求被拒绝
+- 导出 / 恢复单测：`export-assets`、`export-compatibility`、`export-filename`、`recovery`、
+  `storage-safety` 全部通过
+- APK 结构：`aapt2 dump badging` 校验包名/版本（0.14.1-a4 / 1404）/权限，
+  `apksigner verify` 校验 v2 签名；APK 内含 `rpenChartExport`、`__rpenAndroidDownload`，
+  dex 内含 `setDecorFitsSystemWindows`、`WindowInsetsCompat`、`setOnApplyWindowInsetsListener`
+- **未在真机上长期使用**：真机安装与手感仍需自己确认；平板顶部按钮、导出落地路径请重点验证

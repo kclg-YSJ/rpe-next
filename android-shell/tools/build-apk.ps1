@@ -62,7 +62,11 @@ try {
 } finally { Pop-Location }
 
 Step '4/4 assembling the APK'
-$version = (Get-Content (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version
+# The web app version is 0.14.1; the Android port adds its own -aN suffix, so read the
+# versionName from the Gradle file instead of package.json to keep release files distinct.
+$gradleFile = Join-Path $shell 'android\app\build.gradle'
+$version = [regex]::Match((Get-Content $gradleFile -Raw), 'versionName\s+"([^"]+)"').Groups[1].Value
+if (-not $version) { $version = (Get-Content (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version }
 Push-Location (Join-Path $shell 'android')
 try {
   if ($DebugOnly) { & .\gradlew.bat assembleDebug --console=plain }
