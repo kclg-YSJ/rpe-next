@@ -1,8 +1,8 @@
 import { localPreferences, flushLocalPreferences } from '../platform/local-preferences.mjs';
 import { requestPersistence, storageStatus } from '../platform/storage.mjs';
 import { exportLibrary } from '../platform/library-backup.mjs';
-import { download } from '../platform/files.mjs';
-import { deleteDraft, listDrafts } from '../platform/recovery.mjs';
+import { createChartExport, download } from '../platform/files.mjs';
+import { deleteDraft, listDrafts, readDraft } from '../platform/recovery.mjs';
 import { listProjects } from '../platform/library.mjs';
 import { showDialog } from './dialog.mjs';
 import { nativeStorage, nativeList } from '../platform/native.mjs';
@@ -122,9 +122,23 @@ export class StoragePanel {
     for (const draft of drafts) {
       const row = document.createElement('div'); row.className = 'storage-draft-row';
       const label = document.createElement('span'); label.textContent = `${draft.title || draft.name} · ${new Date(draft.updated).toLocaleString()}`;
+      const save = document.createElement('button'); save.type = 'button'; save.textContent = t('export-dialog.s50e57e1');
+      save.onclick = async () => {
+        save.disabled = true;
+        try {
+          const record = await readDraft(draft.id);
+          if (!record?.chart) throw Error(t('app.s2dee158'));
+          const assets = new Map();
+          for (const [name, value] of record.assets ?? []) assets.set(name, value instanceof Blob ? new Uint8Array(await value.arrayBuffer()) : value);
+          const result = createChartExport(record.chart, assets, record.name, { format: 'pez', compatibility: 'next', includeUnusedFiles: true, name: record.name });
+          download(result.blob, result.name);
+          this.notify(t('storage-panel.sffdd765') + result.name, 'success', 7000);
+        } catch (error) { this.reportError(error); }
+        finally { save.disabled = false; }
+      };
       const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = t('storage-panel.sf6dac4f');
       remove.onclick = async () => { if (!confirm(t('storage-panel.sacbec52'))) return; try { remove.disabled = true; await deleteDraft(draft.id); row.remove(); await this.refresh(); } catch (error) { remove.disabled = false; this.reportError(error); } };
-      row.append(label, remove); host.append(row);
+      row.append(label, save, remove); host.append(row);
     }
   }
 }

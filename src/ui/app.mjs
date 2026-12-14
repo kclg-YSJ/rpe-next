@@ -13,6 +13,7 @@ import { TempoMap } from '../core/tempo.mjs';
 import { AudioTransport } from '../platform/audio.mjs';
 import { openFiles, assetBytes, resourceReferences, attachExternalEffects, assetPath } from '../platform/files.mjs';
 import { showExportDialog } from './export-dialog.mjs';
+import { createMobileUI } from './mobile-ui.mjs';
 import { showImportDialog } from './import-dialog.mjs';
 import { showLargeChartPreview } from './large-chart-preview.mjs';
 import { LargeChartWorkspace } from './large-chart-workspace.mjs';
@@ -730,6 +731,9 @@ timeline.onWheel = event => {
   if (event.ctrlKey) switchLineWithWheel(event.deltaY);
   else previewWheel(event);
 };
+// Touch drags pan the timeline by seeking; the timeline origin follows the playhead.
+timeline.onSeekBeat = beat => seekBeat(beat);
+globalEvents.timeline.onSeekBeat = beat => seekBeat(beat);
 function switchLineWithWheel(direction) {
   if (!direction) return;
   if (lineSwitcher.enabled) { lineSwitcher.step(direction); if (!preview.visible) lineSwitcher.show(); }
@@ -2613,6 +2617,7 @@ const modEditor={
     let done=false;return()=>{if(done)return;done=true;playback.pause();togglePreview(snapshot.visible,true,false,{autoplay:false});preview.allLines=snapshot.allLines;preview.lineNumbers=snapshot.lineNumbers;preview.lineArrows=snapshot.lineArrows;preview.lineTint=snapshot.lineTint;preview.cameraX=snapshot.cameraX;preview.viewDivisor=snapshot.viewDivisor;preview.collisionGeometry=snapshot.collisionGeometry;activatePane(snapshot.pane);invalidate();};
   },
 };
+try { createMobileUI(modEditor); } catch (error) { console.error('[mobile-ui] failed to start', error); }
 configureShaderWorkspace(() => modEditor);
 document.addEventListener('rpen-shader-library-changed', () => { if (hasDocument && !atHome && !session.liveEventEdit) renderSession(); });
 const reportShaderProblem = createShaderProblemReporter(() => session, message => notify(message, 'error', 7000));
