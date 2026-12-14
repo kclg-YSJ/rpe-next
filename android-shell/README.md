@@ -17,9 +17,10 @@
 
 | 能力 | 做法 |
 | --- | --- |
+| 移动端主界面 | `src/ui/mobile-ui.mjs` + `mobile-ui.css` 直接替换桌面外壳：全屏画布、左侧小节/密度栏、右侧竖排工具、顶部状态、底部属性抽屉；右栏「布局」可选自动/手机/平板 |
 | 导出谱面 / 视频落地 | 谱面走 `window.rpenChartExport`（与 Electron 预加载同款接口），其余下载由 `app-shell/native-bridge.js` 拦截，分块交给 `MainActivity` 写入 `下载/RePhiEditNext/`；再加 `DownloadListener` 与 0 字节校验兜底 |
 | 系统栏适配 | targetSdk 35 在 Android 15 强制 edge-to-edge；`MainActivity` 用 `WindowInsets` 给内容区留出状态栏 / 导航栏 / 刘海 / 键盘高度，顶栏按钮不再被状态栏盖住 |
-| 桌面宽度排版 | 编辑器是为 1280px 宽设计的；手机横屏只有 ~360px 高，按窄屏重排会把时间轴压成 0 高。改成声明 1280 宽并整体缩放 |
+| 桌面宽度排版 | 桌面/浏览器仍用 1280px 设计宽整体缩放；移动端外壳直接按 CSS 视口重排 |
 | 强制横屏 | `screenOrientation="sensorLandscape"` |
 | 返回键 | 先关弹窗 → 回谱面库 → 才退出 |
 | 恢复备份导出 | 「设置 → 存储 → 恢复管理」可把自动保存草稿直接导出为 PEZ |
@@ -73,15 +74,18 @@ cd android && ./gradlew assembleDebug
 
 ## 对上游的改动
 
-分支上只改了 5 个网页/壳文件：4 个是触屏手势，1 个是恢复备份导出：
+分支上的网页端改动集中在移动端外壳、触屏手势和恢复备份导出：
 
 | 文件 | 改动 |
 | --- | --- |
+| `src/ui/mobile-ui.mjs` | 新增：移动端外壳、左右栏、顶部/底部浮层、布局切换 |
+| `src/ui/mobile-ui.css` | 新增：`body.mobile-ui` 下的全套布局，桌面样式不变 |
+| `src/ui/app.mjs` | 启动移动端外壳；把 `onSeekBeat` 接到 `seekBeat()` |
 | `src/ui/touch-pan.mjs` | 新增：手势状态机，像素 → 时间的换算 |
 | `src/ui/timeline.mjs` | 音符画布接入手势；新增 `onSeekBeat` 钩子 |
 | `src/ui/event-interaction.mjs` | 事件画布接入手势 |
-| `src/ui/app.mjs` | 把 `onSeekBeat` 接到 `seekBeat()` |
 | `src/ui/storage-panel.mjs` | 「恢复管理」每条草稿新增导出 PEZ |
+| `index.html` / `src/locales/*` | 引入移动端样式；新增 9 个移动端文案 |
 
 原有鼠标行为（滚轮滚动、框选、拖动物件）完全不变 —— 手势代码只在 `pointerType === 'touch'` 时生效。
 
@@ -113,7 +117,11 @@ cd android && ./gradlew assembleDebug
   `<a download blob:>` 点击被拦截、0 字节请求被拒绝
 - 导出 / 恢复单测：`export-assets`、`export-compatibility`、`export-filename`、`recovery`、
   `storage-safety` 全部通过
-- APK 结构：`aapt2 dump badging` 校验包名/版本（0.14.1-a4 / 1404）/权限，
-  `apksigner verify` 校验 v2 签名；APK 内含 `rpenChartExport`、`__rpenAndroidDownload`，
-  dex 内含 `setDecorFitsSystemWindows`、`WindowInsetsCompat`、`setOnApplyWindowInsetsListener`
+- APK 结构：`aapt2 dump badging` 校验包名/版本（0.14.1-a6 / 1406）/权限，
+  `apksigner verify` 校验 v2 签名；APK 内含 `mobile-ui.mjs`、`mobile-ui.css`、
+  `rpenChartExport`、`__rpenAndroidDownload`，dex 内含 `setDecorFitsSystemWindows`、
+  `WindowInsetsCompat`、`setOnApplyWindowInsetsListener`
+- 移动端外壳为静态检查 + 构建校验，**尚未在真机截图验收**；首次安装请重点看：
+  左栏小节/密度是否随播放滚动、右栏工具是否与桌面工具栏同步、底部属性抽屉、
+  右栏「布局」在自动/手机/平板间切换
 - **未在真机上长期使用**：真机安装与手感仍需自己确认；平板顶部按钮、导出落地路径请重点验证
