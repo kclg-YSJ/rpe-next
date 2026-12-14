@@ -16,6 +16,10 @@
 (function () {
   'use strict';
 
+  // The editor uses this flag to switch to the touch-first mobile shell even before the
+  // RpenNativeSave interface becomes visible.
+  window.__RPEN_ANDROID_SHELL__ = true;
+
   var CHUNK = 512 * 1024;
   var installed = false;
 
