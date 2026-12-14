@@ -291,7 +291,15 @@ body.mobile-ui .m-rail-right {
   z-index: 8;
   border-left: 1px solid var(--m-line);
   background: linear-gradient(270deg, #0a0f13, #080c10);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: none;
 }
+
+body.mobile-ui .m-rail-right::-webkit-scrollbar { display: none; }
+body.mobile-ui .m-rail-right > * { flex: none; }
+body.mobile-ui .m-rail-right > .m-spacer { flex: 1 0 auto; }
 
 body.mobile-ui .m-tool {
   position: relative;
@@ -642,7 +650,19 @@ body.mobile-ui.mobile-panel-open .inspector {
   border-top: 1px solid #26343d;
   border-radius: 14px 14px 0 0;
   box-shadow: 0 -20px 50px #000b;
-  overflow: hidden;
+  /* The whole inspector must scroll: the 谱面 tab alone has 14 buttons and the
+     notes/event forms are taller than the sheet on a phone. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+body.mobile-ui.mobile-panel-open .inspector > .inspector-tabs,
+body.mobile-ui.mobile-panel-open .inspector > section,
+body.mobile-ui.mobile-panel-open .inspector > details {
+  flex: none;
 }
 
 body.mobile-ui.mobile-layout-tablet.mobile-panel-open .inspector {

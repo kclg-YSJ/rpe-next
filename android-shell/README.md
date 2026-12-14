@@ -117,7 +117,7 @@ cd android && ./gradlew assembleDebug
   `<a download blob:>` 点击被拦截、0 字节请求被拒绝
 - 导出 / 恢复单测：`export-assets`、`export-compatibility`、`export-filename`、`recovery`、
   `storage-safety` 全部通过
-- APK 结构：`aapt2 dump badging` 校验包名/版本（0.14.1-a6 / 1406）/权限，
+- APK 结构：`aapt2 dump badging` 校验包名/版本（0.14.1-a7 / 1407）/权限，
   `apksigner verify` 校验 v2 签名；APK 内含 `mobile-ui.mjs`、`mobile-ui.css`、
   `rpenChartExport`、`__rpenAndroidDownload`，dex 内含 `setDecorFitsSystemWindows`、
   `WindowInsetsCompat`、`setOnApplyWindowInsetsListener`
