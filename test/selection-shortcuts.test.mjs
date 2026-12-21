@@ -8,6 +8,14 @@ import { createEvent, createNote } from '../src/core/chart.mjs';
 import { migratePreferences, shortcutAction } from '../src/core/preferences.mjs';
 import { TempoMap } from '../src/core/tempo.mjs';
 
+test('延迟派发长按定时器时松开仍打开历史，且不额外粘贴', () => {
+  const { gesture, key, calls, elapsed } = gestureFixture();
+  gesture.down({ ...key(), timeStamp: 100 }, {});
+  gesture.up({ ...key(), timeStamp: 560 });
+  elapsed();
+  assert.deepEqual(calls, [['open']]);
+});
+
 function gestureFixture() {
   const calls = []; let timer; let valid = true;
   const gesture = new PasteGesture({ paste: context => calls.push(['paste', context]), open: () => calls.push(['open']),

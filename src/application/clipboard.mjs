@@ -14,7 +14,7 @@ export function copyObjects(session) {
   if (!count) return 0;
   session.clipboard = structuredClone(snapshot.notes.map(entry => session.largeDocument ? session.largeDocument.copyNote(entry.note) : entry.note));
   session.clipboardNoteLines = snapshot.notes.map(entry => Number.isInteger(entry.lineIndex) ? entry.lineIndex : session.lineIndex);
-  session.eventClipboard = structuredClone(snapshot.events.map(({ type, event }) => ({ type, event })));
+  session.eventClipboard = structuredClone(snapshot.events.map(({ type, event, eventLayer }) => ({ type, event, ...(eventLayer !== undefined ? { eventLayer } : {}) })));
   session.eventClipboardLines = snapshot.events.map(entry => Number.isInteger(entry.lineIndex) ? entry.lineIndex : session.lineIndex);
   session.clipboardLineOrder = session.multiLineActive ? [...session.multiLineIndices] : [];
   session.clipboardBounds = null;
@@ -36,18 +36,18 @@ export function deleteObjects(session, label = t('clipboard.s324b30a')) {
   if (session.xyBinding === true && snapshot.events.length) snapshot.events = expandXyEntries(session.chart, session.eventLayer, snapshot.events);
   const count = snapshot.notes.length + snapshot.events.length;
   if (!count) return 0;
-  const updatesByLine = new Map();
+  const removed = new Map();
   for (const entry of snapshot.events) {
-    const lineIndex = Number.isInteger(entry.lineIndex) ? entry.lineIndex : session.lineIndex;
-    if (updatesByLine.get(lineIndex)?.has(entry.type)) continue;
-    const selected = new Set(snapshot.events.filter(item => (item.lineIndex ?? session.lineIndex) === lineIndex && item.type === entry.type).map(item => item.index));
-    const original = eventListAt(session, lineIndex, entry.type);
-    if (!original) continue;
-    if (!updatesByLine.has(lineIndex)) updatesByLine.set(lineIndex, new Map());
-    updatesByLine.get(lineIndex).set(entry.type, original.filter((event, index) => !selected.has(index)));
+    const line = entry.lineIndex ?? session.lineIndex, layer = entry.eventLayer ?? session.eventLayer;
+    const key = line + ':' + layer + ':' + entry.type;
+    if (!removed.has(key)) removed.set(key, { line, layer, type:entry.type, indices:new Set() });
+    removed.get(key).indices.add(entry.index);
   }
   let chart = session.chart;
-  for (const [lineIndex, updates] of updatesByLine) chart = chartWithEventLists(chart, lineIndex, session.eventLayer, updates);
+  for (const {line,layer,type,indices} of removed.values()) {
+    const events = eventListAt(session,line,type,layer).filter((event,index) => !indices.has(index));
+    chart = chartWithEventLists(chart,line,layer,new Map([[type,events]]));
+  }
   const noteEntries = snapshot.notes;
   if (noteEntries.length) {
     const lines = [...chart.judgeLineList];
@@ -94,11 +94,11 @@ export function projectClipboard(session, beat, { mirror = false, keepTime = fal
   const shift = ordered ? targetOrder.indexOf(target) - positions.get(sourceAnchor) : target - sourceAnchor;
   const mapLine = lineOffsetMapper(lineCount, ordered ? sourceOrder : null, ordered ? targetOrder : null, shift);
   const notes = session.clipboard.map(note => ({ ...shiftedTime(note, delta), positionX: note.positionX * (mirror ? -1 : 1) }));
-  const events = session.eventClipboard.map(({ type, event }) => {
+  const events = session.eventClipboard.map(({ type, event, eventLayer }) => {
     let next = shiftedTime(event, delta);
     if (type === 'paintEvents' && delta && session.shaderAutoAlign !== false) next = alignShaderParameters(next);
     if (mirror && type !== 'alphaEvents' && typeof next.start === 'number' && typeof next.end === 'number') next = { ...next, start: -next.start, end: -next.end };
-    return { type, event: next };
+    return { type, event: next, ...(eventLayer !== undefined ? { eventLayer } : {}) };
   });
   return { notes, events, noteLines: noteLines.map(mapLine), eventLines: eventLines.map(mapLine), sourceAnchor, targetLineIndex: target };
 }
@@ -117,17 +117,25 @@ export function pasteObjects(session, beat, options) {
   let chart = session.chart;
   const selection = new Set(); const eventSelection = new Set(); const updates = new Map();
   const multiEventSelection = new Map();
-  const eventUpdates = new Map();
-  for (const [{ type, event }, lineIndex] of projected.events.map((entry, index) => [entry, projected.eventLines?.[index] ?? session.lineIndex])) {
-    if (!eventUpdates.has(lineIndex)) eventUpdates.set(lineIndex, new Map());
-    if (!eventUpdates.get(lineIndex).has(type)) eventUpdates.get(lineIndex).set(type, [...eventListAt(session, lineIndex, type)]);
-    const events = eventUpdates.get(lineIndex).get(type);
-    const key = eventKey(type, events.length); events.push(event);
-    if (!multiEventSelection.has(lineIndex)) multiEventSelection.set(lineIndex, new Set());
-    multiEventSelection.get(lineIndex).add(key);
-    if (lineIndex === session.lineIndex) eventSelection.add(key);
+  const eventUpdates = new Map(), layerSelections = new Map([[session.eventLayer,multiEventSelection]]);
+  for (const [position, entry] of projected.events.entries()) {
+    const {type,event,eventLayer} = entry;
+    const line = projected.eventLines?.[position] ?? session.lineIndex;
+    const layer = Number.isInteger(eventLayer) ? eventLayer : session.eventLayer;
+    const id = line + ':' + layer;
+    if (!eventUpdates.has(id)) eventUpdates.set(id,{line,layer,lists:new Map()});
+    const {lists} = eventUpdates.get(id);
+    if (!lists.has(type)) lists.set(type,[...eventListAt(session,line,type,layer)]);
+    const events = lists.get(type);
+    const key = eventKey(type,events.length); events.push(event);
+    if (!layerSelections.has(layer)) layerSelections.set(layer,new Map());
+    const selected = layerSelections.get(layer);
+    if (!selected.has(line)) selected.set(line,new Set());
+    selected.get(line).add(key);
+    if (line === session.lineIndex && layer === session.eventLayer) eventSelection.add(key);
   }
-  for (const [lineIndex, lineUpdates] of eventUpdates) chart = chartWithEventLists(chart, lineIndex, session.eventLayer, lineUpdates);
+  for (const {line,layer,lists} of eventUpdates.values()) chart = chartWithEventLists(chart,line,layer,lists);
+  layerSelections.delete(session.eventLayer);
   const multiLineSelection = new Map();
   if (projected.notes.length) {
     const lines = [...chart.judgeLineList];
@@ -150,5 +158,6 @@ export function pasteObjects(session, beat, options) {
   session.clipboardVisible = true;
   return commitSelectionEdit(session, { chart, lineIndex: session.lineIndex, eventLayer: session.eventLayer,
     focus: projected.notes.length ? 'notes' : 'events', selection, eventSelection,
+    ...(layerSelections.size ? {matchLayers:[...layerSelections].map(([layer,lines])=>[layer,[...lines].map(([line,keys])=>[line,[...keys]])])} : {}),
     multiLineSelection, multiEventSelection }, options?.mirror ? t('clipboard.sa64e503') : t('clipboard.s1e020a8'));
 }

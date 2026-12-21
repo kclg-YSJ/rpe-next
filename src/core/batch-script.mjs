@@ -38,6 +38,7 @@ export function compileExpression(source, options = {}) {
       if (tokens[cursor] !== ')') { do { args.push(expression()); if (tokens[cursor] !== ',') break; cursor++; } while (true); }
       requireToken(')'); return scope => expressionFunctions[token](...args.map(arg => arg(scope)));
     }
+    if (options.variables && !['pi','true','false'].includes(token)) options.variables.add(token);
     return scope => {
       if (token === 'pi') return Math.PI;
       if (token === 'true') return 1;

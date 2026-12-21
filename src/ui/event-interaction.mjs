@@ -251,6 +251,7 @@ export class EventInteraction {
     const session = this.timeline.getSession();
     try {
       if (drag.kind === 'rectangle') {
+        session.multiSelectionIntent = 'events';
         if (!drag.append) session.eventSelection.clear();
         const [bottom, top] = this.timeline.rectangleTimes(drag);
         const left = Math.min(drag.startWorldX ?? drag.start.x, drag.currentWorldX ?? drag.current.x); const right = Math.max(drag.startWorldX ?? drag.start.x, drag.currentWorldX ?? drag.current.x);

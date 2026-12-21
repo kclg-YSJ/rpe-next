@@ -8,7 +8,10 @@ export function drawClipboardThumbnail(canvas, entry) {
   canvas.classList.add('clipboard-thumbnail');
   canvas.width = 480; canvas.height = 160;
   const context = editorSkinContext(canvas.getContext('2d'));
-  const items = [...entry.notes, ...entry.events.map(item => item.event)];
+  const events = entry.noise ? entry.noise.entries.map(({ type, value }) => ({
+    type, event: type === 'area' ? { startTime: value.appearTime, endTime: value.disappearTime } : value,
+  })) : entry.events;
+  const items = [...entry.notes, ...events.map(item => item.event)];
   let first = Infinity; let last = -Infinity;
   for (const item of items) { first = Math.min(first, beatValue(item.startTime)); last = Math.max(last, beatValue(item.endTime)); }
   const span = Math.max(1, last - first);
@@ -27,11 +30,11 @@ export function drawClipboardThumbnail(canvas, entry) {
     context.fillRect(horizontal - 13, bottom - 2, 26, 4);
   }
   context.globalAlpha = 0.8;
-  const tracks = [...new Set(entry.events.map(item => item.type))];
-  for (const { type, event } of entry.events) {
+  const tracks = [...new Set(events.map(item => item.type))];
+  for (const { type, event } of events) {
     const width = (480 - noteArea - 12) / tracks.length;
     const top = vertical(event.endTime); const bottom = vertical(event.startTime);
-    context.fillStyle = type === 'paintEvents' ? '#bc8fec' : '#d7a451';
+    context.fillStyle = entry.noise ? '#65d6bd' : type === 'paintEvents' ? '#bc8fec' : '#d7a451';
     context.fillRect(noteArea + tracks.indexOf(type) * width + 4, top, Math.max(2, width - 6), Math.max(3, bottom - top));
   }
   context.globalAlpha = 1;
@@ -50,6 +53,10 @@ export function renderClipboardHistory(host, history, actions) {
     const picture = document.createElement('canvas'); picture.setAttribute('aria-hidden', 'true'); drawClipboardThumbnail(picture, entry);
     const noteCount=entry.notes.reduce((sum,note)=>sum+(note._rpenLargeClipboard?.total??note._rpenLargeCopies??1),0);
     const title = document.createElement('strong'); title.textContent = t('clipboard-history.s444c700', { p0: entry.pinned ? '◆ ' : '', p1: noteCount, p2: entry.events.length });
+    if (entry.noise) {
+      const areas = entry.noise.entries.filter(item => item.type === 'area').length;
+      title.textContent = (entry.pinned ? '◆ ' : '') + t('clipboard-history.noise', { areas, events: entry.noise.entries.length - areas });
+    }
     const details = document.createElement('span'); details.textContent = t('clipboard-history.se0c9a04', { p0: entry.source, p1: entry.line, p2: new Date(entry.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
     select.setAttribute('aria-label', t('clipboard-history.sc2ebd01', { p0: entry.name || title.textContent, p1: details.textContent })); select.onclick = () => actions.use(entry.id);
     select.append(picture, title, details); card.append(select);

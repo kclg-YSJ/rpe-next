@@ -2,7 +2,7 @@ import { localPreferences, flushLocalPreferences } from '../platform/local-prefe
 import { requestPersistence, storageStatus } from '../platform/storage.mjs';
 import { exportLibrary } from '../platform/library-backup.mjs';
 import { download } from '../platform/files.mjs';
-import { deleteDraft, listDrafts } from '../platform/recovery.mjs';
+import { deleteDraft, keepLatestDraft, listDrafts, recoveryGroups } from '../platform/recovery.mjs';
 import { listProjects } from '../platform/library.mjs';
 import { showDialog } from './dialog.mjs';
 import { nativeStorage, nativeList } from '../platform/native.mjs';
@@ -117,14 +117,47 @@ export class StoragePanel {
   async manageRecovery() {
     document.querySelector('#settings-modal').close();
     const host = showDialog(t('storage-panel.s740c59d'), t('storage-panel.sf059c5f'));
-    const drafts = await listDrafts();
-    if (!drafts.length) { host.textContent = t('storage-panel.scd0f776'); return; }
-    for (const draft of drafts) {
-      const row = document.createElement('div'); row.className = 'storage-draft-row';
-      const label = document.createElement('span'); label.textContent = `${draft.title || draft.name} · ${new Date(draft.updated).toLocaleString()}`;
-      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = t('storage-panel.sf6dac4f');
-      remove.onclick = async () => { if (!confirm(t('storage-panel.sacbec52'))) return; try { remove.disabled = true; await deleteDraft(draft.id); row.remove(); await this.refresh(); } catch (error) { remove.disabled = false; this.reportError(error); } };
-      row.append(label, remove); host.append(row);
-    }
+    const list = document.createElement('div'); host.append(list);
+    const render = async () => {
+      const drafts = await listDrafts();
+      if (!list.isConnected) return;
+      list.replaceChildren();
+      if (!drafts.length) list.textContent = t('storage-panel.scd0f776');
+      for (const group of recoveryGroups(drafts)) {
+        const latest = group[0];
+        const title = latest.title || latest.name;
+        const section = document.createElement('section');
+        const action = (label, question, run) => {
+          const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+          button.onclick = async () => {
+            if (list.inert || !confirm(question)) return;
+            list.inert = true;
+            try { await run(); }
+            catch (error) { this.reportError(error); }
+            finally {
+              try { await render(); await this.refresh(); } catch (error) { this.reportError(error); }
+              list.inert = false;
+            }
+          };
+          return button;
+        };
+        if (group.length > 1) {
+          const header = document.createElement('div'); header.className = 'storage-draft-row';
+          const name = document.createElement('strong'); name.textContent = title;
+          header.append(name, action(t('storage-panel.keepLatest'), t('storage-panel.confirmKeepLatest', {
+            title, count: group.length - 1, time: new Date(latest.updated).toLocaleString(),
+          }), () => keepLatestDraft(group)));
+          section.append(header);
+        }
+        for (const draft of group) {
+          const row = document.createElement('div'); row.className = 'storage-draft-row';
+          const label = document.createElement('span'); label.textContent = `${draft.title || draft.name} · ${new Date(draft.updated).toLocaleString()}`;
+          row.append(label, action(t('storage-panel.sf6dac4f'), t('storage-panel.sacbec52'), () => deleteDraft(draft.id)));
+          section.append(row);
+        }
+        list.append(section);
+      }
+    };
+    await render();
   }
 }

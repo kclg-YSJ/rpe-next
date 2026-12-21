@@ -3,7 +3,7 @@ import { deleteProjectDrafts } from '../platform/recovery.mjs';
 import { showDialog } from './dialog.mjs';
 import { projectThumbnail } from '../platform/thumbnail.mjs';
 import { t } from '../i18n.mjs';
-import { chartDisplayName, groupDisplayName, isUngrouped } from '../core/labels.mjs';
+import { groupDisplayName, isUngrouped, projectDisplayNames } from '../core/labels.mjs';
 
 export class ProjectHome {
   constructor(openProject, reportError, changed) {
@@ -29,7 +29,8 @@ export class ProjectHome {
     const group = document.getElementById('project-group').value;
     const archived = document.getElementById('show-archived').checked;
     const sort = document.getElementById('project-sort').value;
-    const entries = this.projects.filter(project => Boolean(project.archived) === archived && (!group || (!isUngrouped(project.group) && String(project.group).trim() === group)) && `${chartDisplayName(project.name)} ${project.charter ?? ''} ${groupDisplayName(project.group)}`.toLocaleLowerCase().includes(query))
+    const names = projectDisplayNames(this.projects);
+    const entries = this.projects.filter(project => Boolean(project.archived) === archived && (!group || (!isUngrouped(project.group) && String(project.group).trim() === group)) && `${names.get(project.id)} ${project.charter ?? ''} ${groupDisplayName(project.group)}`.toLocaleLowerCase().includes(query))
       .sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || (sort === 'name' ? left.name.localeCompare(right.name) : (right.updated ?? right.imported ?? 0) - (left.updated ?? left.imported ?? 0)));
     const container = document.getElementById('project-cards'); container.replaceChildren();
     document.getElementById('project-count').textContent = t('home.sc030c0f', { p0: entries.length });
@@ -38,7 +39,7 @@ export class ProjectHome {
       const card = document.createElement('article'); card.className = 'project-card';
       const cover = document.createElement('div'); cover.className = 'project-cover'; cover.dataset.projectId = project.id;
       const placeholder = document.createElement('span'); placeholder.textContent = '♪'; cover.append(placeholder); this.observer.observe(cover);
-      const name = document.createElement('h2'); name.textContent = `${project.pinned ? '★ ' : ''}${chartDisplayName(project.name)}`;
+      const name = document.createElement('h2'); name.textContent = `${project.pinned ? '★ ' : ''}${names.get(project.id)}`; name.title = name.textContent;
       const detail = document.createElement('p'); detail.className = 'project-detail'; detail.textContent = t('home.sa7844bd', { p0: project.level || t('home.s2f144d1'), p1: groupDisplayName(project.group), p2: project.notes ?? '—', p3: project.lines ?? '—' });
       const credits = document.createElement('p'); credits.className = 'project-credits'; credits.textContent = t('home.s0177923', { p0: project.composer || t('home.se09740c'), p1: project.charter || t('home.s1b54779') }); credits.title = credits.textContent;
       const date = document.createElement('p'); date.textContent = `${new Date(project.updated ?? project.imported).toLocaleString()} · ${(project.bytes / 1048576).toFixed(1)} MiB`;

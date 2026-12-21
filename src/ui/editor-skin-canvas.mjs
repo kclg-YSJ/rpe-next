@@ -39,10 +39,18 @@ export function editorSkinContext(context, requestedRole) {
       const value = Reflect.get(target, key, target);
       if (typeof value !== 'function') return value;
       if (!bound.has(key)) bound.set(key, ['fill', 'stroke', 'fillRect', 'strokeRect', 'fillText', 'strokeText', 'drawImage'].includes(key) ? (...args) => {
-        update(); const alpha = target.globalAlpha; const width = target.lineWidth;
-        if (config?.opacity !== undefined) target.globalAlpha = alpha * config.opacity;
-        if (config?.lineWidthScale !== undefined) target.lineWidth = width * config.lineWidthScale;
-        try { return value.apply(target, args); } finally { target.globalAlpha = alpha; target.lineWidth = width; }
+        update();
+        const opacity = config?.opacity;
+        const strokeScale = config?.lineWidthScale;
+        const changeAlpha = opacity !== undefined && opacity !== 1, changeWidth = strokeScale !== undefined && strokeScale !== 1;
+        if (!changeAlpha && !changeWidth) return value.apply(target, args);
+        const alpha = changeAlpha && target.globalAlpha, width = changeWidth && target.lineWidth;
+        if (changeAlpha) target.globalAlpha = alpha * opacity;
+        if (changeWidth) target.lineWidth = width * strokeScale;
+        try { return value.apply(target, args); } finally {
+          if (changeAlpha) target.globalAlpha = alpha;
+          if (changeWidth) target.lineWidth = width;
+        }
       } : value.bind(target)); return bound.get(key);
     },
     set(target, key, value) {

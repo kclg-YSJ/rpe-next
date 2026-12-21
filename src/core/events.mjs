@@ -12,6 +12,7 @@ export class EventTrack {
 
   value(seconds) {
     if (!this.events.length) return this.fallback;
+    if (this.events.length === 1) return this.sample(this.events[0], seconds);
     const current = this.events[this.cursor], next = this.events[this.cursor + 1];
     if (!Number.isFinite(seconds) || (!current || seconds < current.start && this.cursor !== 0) || next && seconds >= next.start) this.cursor = Math.max(0, upperBound(this.events, seconds, item => item.start) - 1);
     const entry = this.events[this.cursor];
@@ -20,6 +21,7 @@ export class EventTrack {
 
   sample(entry, seconds) {
     const original = entry.event;
+    if (!original.trajectory && !original.customEasing && typeof original.start === 'number' && original.start === original.end) return original.start;
     const source = original.customEasing;
     const event = source && 'sourceStart' in source ? { ...original, start: source.sourceStart, end: source.sourceEnd } : original;
     if (event.trajectory) return trajectoryEventValue(event, entry.end <= entry.start ? 1 : Math.max(0, Math.min(1, (seconds - entry.start) / (entry.end - entry.start))));

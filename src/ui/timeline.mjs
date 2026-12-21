@@ -1001,6 +1001,7 @@ export class Timeline {
           context.fillRect(renderedHorizontal - noteWidth / 2, endVertical - 3 * this.renderNoteScale, noteWidth, 6 * this.renderNoteScale);
         }
         if (!textured) context.fillRect(renderedHorizontal - noteWidth / 2, vertical - 4 * this.renderNoteScale, noteWidth, 8 * this.renderNoteScale);
+        this.findHighlights?.note(context,session.lineIndex,entry.index,renderedHorizontal,vertical,endVertical,noteWidth,this.renderNoteScale,selected);
         if (selected) { context.strokeStyle = '#fff'; context.lineWidth = 2; context.strokeRect(renderedHorizontal - noteWidth / 2 - 3, vertical - 4 * this.renderNoteScale - 3, noteWidth + 6, 8 * this.renderNoteScale + 6); context.lineWidth = 1; }
         context.globalAlpha = 1;
       }
@@ -1100,6 +1101,7 @@ export class Timeline {
       if (baseGeometry) this.noteIndexes.get(lineIndex).index.timeMapping(this.tempo, factor);
       const label = String(lineIndex); let labelMetrics;
       if (merge && painter) { context.font = '14px RPE, sans-serif'; context.textAlign = 'center'; labelMetrics = context.measureText(label); }
+      let previousAlpha, previousFill;
       for (const entry of entries) {
         const { index, item: sourceNote } = entry;
         const selected = selectedSet.size > 0 && selectedSet.has(index);
@@ -1115,15 +1117,20 @@ export class Timeline {
         if (rendered == null) continue;
         const vertical = baseGeometry ? baseline - ((note === sourceNote && entry.seconds !== undefined ? entry.seconds : this.tempo.seconds(beat, factor)) - originSeconds) * this.scale : this.verticalForLine(beat, lineIndex, height);
         const endVertical = baseGeometry ? baseline - ((note === sourceNote && entry.endSeconds !== undefined ? entry.endSeconds : this.tempo.seconds(endBeat, factor)) - originSeconds) * this.scale : this.verticalForLine(endBeat, lineIndex, height);
-        context.globalAlpha = note.isFake ? 0.45 : noteIsAbove(note) ? 1 : 0.7;
-        context.fillStyle = NOTE_COLORS[note.type] ?? '#b8c8ff';
+        const opacity = note.isFake ? 0.45 : noteIsAbove(note) ? 1 : 0.7;
+        if (!painter || previousAlpha !== opacity) context.globalAlpha = previousAlpha = opacity;
         const prepared = painter?.draw(context, note.type, rendered, vertical, endVertical, baseWidth, highlight, note.tint ?? note.color, 5 * renderScale, heightWidth);
+        if (!prepared) {
+          context.fillStyle = NOTE_COLORS[note.type] ?? '#b8c8ff';
+          previousFill = previousAlpha = undefined;
+        }
         const textured = prepared || (note.type === 2 ? this.skin?.hold(context, rendered, vertical, endVertical, baseWidth, highlight, true, note.tint ?? note.color, heightWidth) : this.skin?.head(context, note.type, rendered, vertical, baseWidth, highlight, note.tint ?? note.color, 5 * renderScale, heightWidth));
         if (!textured && note.type === 2) { const alpha = context.globalAlpha; context.globalAlpha = alpha * 0.45; context.fillRect(rendered - noteWidth / 2, Math.min(vertical, endVertical), noteWidth, Math.abs(vertical - endVertical)); context.globalAlpha = alpha; }
         if (!textured) context.fillRect(rendered - noteWidth / 2, vertical - 4 * renderScale, noteWidth, 8 * renderScale);
+        this.findHighlights?.note(context,lineIndex,index,rendered,vertical,endVertical,noteWidth,renderScale,selected);
         if (selected) { context.strokeStyle = '#fff'; context.lineWidth = 2; context.strokeRect(rendered - noteWidth / 2 - 3, vertical - 4 * renderScale - 3, noteWidth + 6, 8 * renderScale + 6); context.lineWidth = 1; }
         if (merge) {
-          context.fillStyle = '#f0d887';
+          if (!painter || !previousFill) context.fillStyle = previousFill = '#f0d887';
           if (painter) {
             if (!Number.isFinite(labelMetrics.actualBoundingBoxLeft) || rendered + labelMetrics.actualBoundingBoxRight >= -2 && rendered - labelMetrics.actualBoundingBoxLeft <= width + 2
               && vertical + 18 + labelMetrics.actualBoundingBoxDescent >= -2 && vertical + 18 - labelMetrics.actualBoundingBoxAscent <= height + 2) context.fillText(label, rendered, vertical + 18);

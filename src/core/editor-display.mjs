@@ -92,13 +92,30 @@ export function strokeIntersects(start, end, rectangle) {
     && Math.max(start.y, end.y) >= rectangle.top && Math.min(start.y, end.y) <= rectangle.bottom;
 }
 
-export function hitParticles(age, seed, size) {
+const directionSlots = 8192;
+const directionSeeds = new Float64Array(directionSlots).fill(NaN);
+const particleDirections = new Float64Array(directionSlots * 8);
+
+export function hitParticles(age, seed, size, output = []) {
   if (age < 0 || age >= 2 / 3) return [];
   const amount = easing(age * 1.5, 16);
-  return Array.from({ length: 4 }, (unused, index) => {
-    const random = Math.sin(seed * 12.9898 + index * 78.233) * 43758.5453;
-    const angle = (random - Math.floor(random)) * Math.PI * 2;
-    return { x: Math.cos(angle) * size * 1.1 * amount, y: Math.sin(angle) * size * 1.1 * amount,
-      radius: size * 0.075 * amount, alpha: Math.max(0, 1 - age * 1.5) };
-  });
+  const slot = (seed ^ (seed >>> 16) * 31) & (directionSlots - 1);
+  const offset = slot * 8;
+  if (directionSeeds[slot] !== seed) {
+    directionSeeds[slot] = seed;
+    for (let index = 0; index < 4; index++) {
+      const random = Math.sin(seed * 12.9898 + index * 78.233) * 43758.5453;
+      const angle = (random - Math.floor(random)) * Math.PI * 2;
+      particleDirections[offset + index * 2] = Math.cos(angle);
+      particleDirections[offset + index * 2 + 1] = Math.sin(angle);
+    }
+  }
+  for (let index = 0; index < 4; index++) {
+    const particle = output[index] ??= {};
+    particle.x = particleDirections[offset + index * 2] * size * 1.1 * amount;
+    particle.y = particleDirections[offset + index * 2 + 1] * size * 1.1 * amount;
+    particle.radius = size * 0.075 * amount;
+    particle.alpha = Math.max(0, 1 - age * 1.5);
+  }
+  return output;
 }

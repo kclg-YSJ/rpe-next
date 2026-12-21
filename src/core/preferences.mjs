@@ -12,7 +12,8 @@ export const DEFAULT_HOTKEYS = {
   KeepTimePaste: 'LEFTCTRL&LEFTSHIFT&V', KeepTimePasteMirror: 'LEFTCTRL&LEFTSHIFT&B',
   Delete: 'DELETE', QuickDelete: 'D', LastBeat: 'LEFTARROW', NextBeat: 'RIGHTARROW', Esc: 'ESCAPE',
   StartView: 'I', EndView: 'O', JumpView: 'P', ReplayView: 'LEFTBRACKET', StartView_HOLD: 'T', JumpView_HOLD: 'U',
-  SwitchUI: 'LEFTALT&N', ResetCamera: 'LEFTCTRL&M', CurveBegin: 'LEFTCTRL&F', CurveEnd: 'LEFTCTRL&G',
+  SwitchUI: 'LEFTALT&N', ResetCamera: 'LEFTCTRL&M', ChartFind: 'LEFTCTRL&F',
+  CurveBegin: 'LEFTCTRL&LEFTSHIFT&F', CurveEnd: 'LEFTCTRL&LEFTSHIFT&G',
   ToggleMultiLine: 'J', SwitchMultiLineMode: 'K', DirectPlacement: 'LEFTALT&D',
   PerformanceMonitor: 'F10',
   EditorRecording: 'LEFTCTRL&LEFTSHIFT&U',
@@ -30,13 +31,25 @@ export function parseHotkeys(text) {
   return result;
 }
 
+export function editorHotkeys(saved = {}) {
+  const keys = { ...DEFAULT_HOTKEYS, ...saved };
+  if (Object.hasOwn(saved, 'ChartFind')) return keys;
+  const inUse = (binding, except) => Object.entries(saved).some(([action, key]) =>
+    action !== except && Object.hasOwn(DEFAULT_HOTKEYS, action) && parseShortcut(key).value === binding);
+  for (const [action, old] of [['CurveBegin', 'LEFTCTRL&F'], ['CurveEnd', 'LEFTCTRL&G']]) {
+    if (parseShortcut(keys[action]).value === old && !inUse(DEFAULT_HOTKEYS[action], action)) keys[action] = DEFAULT_HOTKEYS[action];
+  }
+  if (Object.entries(keys).some(([action, key]) => action !== 'ChartFind' && parseShortcut(key).value === keys.ChartFind)) keys.ChartFind = '';
+  return keys;
+}
+
 export function migratePreferences(settingsText = '{}', hotkeyText = '', uiText = '') {
   const originalSettings = JSON.parse(settingsText.replace(/^\uFEFF/, ''));
   if (!originalSettings || typeof originalSettings !== 'object' || Array.isArray(originalSettings)) throw new Error(t('preferences.s1f3f1ea'));
   const originalHotkeys = parseHotkeys(hotkeyText);
   const applied = Object.keys(originalSettings).filter(key => SUPPORTED_SETTINGS.includes(key));
   return { version: 1, originalSettings, originalHotkeys, originalUI: uiText,
-    hotkeys: { ...DEFAULT_HOTKEYS, ...originalHotkeys },
+    hotkeys: editorHotkeys(originalHotkeys),
     settings: {
       cutDensity: finiteRange(originalSettings.CutRho, 0.1, 128, DEFAULT_SETTINGS.cutDensity),
       volume: finiteRange(originalSettings.MusicVolume, 0, 1, DEFAULT_SETTINGS.volume),

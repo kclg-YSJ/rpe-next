@@ -43,7 +43,7 @@ export class MultiEditPanel {
     this.parameters = new MultiEditParameters(localPreferences, message => notify(message, 'warning'));
   }
 
-  open(kind) {
+  open(kind, initialMode) {
     if (this.active && this.kind === kind) { this.sync(); return; }
     this.active = true; this.kind = kind; this.seed = 1; this.result = null; this.signature = null;
     const root = this.root; root.replaceChildren();
@@ -170,7 +170,8 @@ export class MultiEditPanel {
       catch (error) { this.notify(error.message, 'error'); }
       finally { this.committing = false; }
     };
-    this.load(this.parameters.read(kind));
+    const initial = this.parameters.read(kind);
+    this.load(initialMode ? { ...initial, mode: initialMode } : initial);
     this.sync();
     const inspector = root.closest('.inspector'); if (inspector) inspector.scrollTop = 0;
   }

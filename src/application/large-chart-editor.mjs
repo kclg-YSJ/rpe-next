@@ -228,6 +228,42 @@ export class LargeChartEditor {
       } catch (error) { restoreSelection(this.session, beforeSelection); throw error; }
     });
   }
+  async selectMatches(query, signal, apply) {
+    const job = crypto.randomUUID(), revision = this.revision;
+    const cancel = () => this.call('findCancel',this.summary.id,{ job }).catch(() => {});
+    if (!this.run(async () => {
+      signal?.addEventListener('abort',cancel,{ once: true });
+      try {
+        signal?.throwIfAborted();
+        const result = await this.call('findChart', this.summary.id, { job, revision, query, selectNotes:true });
+        if (this.disposed || signal?.aborted || this.revision !== revision || !result.selection) return 0;
+        const session = this.session;
+        const previous = selectionState(session), logical = this.logicalSelection;
+        try {
+          apply(result.lines);
+          this.logicalSelection = result.selection;
+          const state = selectionState(session);
+          await this.refresh({ state, selectedIds: [] });
+          return result.selection.total;
+        } catch (error) {
+          this.logicalSelection = logical;
+          restoreSelection(session,previous);
+          throw error;
+        }
+      } finally { signal?.removeEventListener('abort',cancel); }
+    })) throw Error('Document busy');
+    return this.pending;
+  }
+  async replaceMatches(request) {
+    const selectionBefore = this.captureSelection(this.session.chart, selectionState(this.session));
+    if (!this.run(async () => {
+      const summary = await this.call('replaceChartMatches',this.summary.id,{ ...request, selectionBefore });
+      this.updateSummary(summary);
+      await this.refresh();
+      return summary.result;
+    })) throw Error('Document busy');
+    return this.pending;
+  }
   editGuideLine(label, id, next) {
     const state = this.captureSelection(this.session.chart, selectionState(this.session));
     return this.run(async () => {

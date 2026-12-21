@@ -24,6 +24,7 @@ export class HitGeometryCache {
 }
 
 export function recentHits(runtime, seconds, since, lifetime = 2 / 3) {
+  if (!runtime.hitTimes.length && !runtime.holdIndex?.root) return [];
   const first = upperBound(runtime.hitTimes, Math.max(seconds - lifetime, since), entry => entry.start);
   const last = upperBound(runtime.hitTimes, seconds, entry => entry.start);
   const hits = [];
@@ -31,6 +32,7 @@ export function recentHits(runtime, seconds, since, lifetime = 2 / 3) {
     const entry = runtime.hitTimes[index];
     if (entry.note.type !== 2 && !entry.note.isFake) hits.push({ entry, time: entry.start, seed: index });
   }
+  if (runtime.holdIndex.root === null) return hits;
   for (const { item: entry, index } of runtime.holdIndex.query(seconds - lifetime, seconds)) {
     if (entry.note.isFake) continue;
     const firstPulse = Math.max(0, Math.floor((Math.max(seconds - lifetime, since) - entry.start) / HOLD_HIT_INTERVAL) + 1);

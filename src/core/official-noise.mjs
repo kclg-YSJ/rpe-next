@@ -95,8 +95,7 @@ export function convertOfficialNoiseAreas(source, bpm, offset = 0) {
     area.topRight = position(entry.topRightPercentage, path + '.topRightPercentage');
     for (const field of ['appearTime', 'disappearTime']) area[field] = beat(finite(entry[field], path + '.' + field));
     const enable = finite(entry.enableTime, path + '.enableTime'); const disable = finite(entry.disableTime, path + '.disableTime');
-    if (enable > disable) throw new Error(path + t('official-noise.sd440489'));
-    area.activeIntervals = [{ startTime: beat(enable), endTime: beat(disable), readyFlash: 0.5 }];
+    area.activeIntervals = enable > disable ? [] : [{ startTime: beat(enable), endTime: beat(disable), readyFlash: 0.5 }];
     if (entry.isSubtract != null && typeof entry.isSubtract !== 'boolean') throw new Error(path + t('official-noise.sbb6fdf3'));
     area.isInvert = entry.isSubtract ?? false;
     area.Name = typeof entry.Name === 'string' ? entry.Name : '';

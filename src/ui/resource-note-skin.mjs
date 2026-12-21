@@ -101,7 +101,8 @@ export class ResourceNoteSkin {
     context.drawImage(picture,-width/2,-height/2,width,height);context.restore();
     if(!this.info.hideParticles) {
       context.save();context.fillStyle=`rgb(${rgb.join(',')})`;
-      for(const particle of hitParticles(progress*2/3,seed,size/1.4*this.info.hitFxScale)) {context.globalAlpha=alpha*(this.info.hitFxTinted?base.alpha:1);context.fillRect(x+particle.x-particle.radius,y+particle.y-particle.radius,particle.radius*2,particle.radius*2);}
+      context.globalAlpha=alpha*(this.info.hitFxTinted?base.alpha:1);
+      for(const particle of hitParticles(progress*2/3,seed,size/1.4*this.info.hitFxScale,this.particles ??= [])) context.fillRect(x+particle.x-particle.radius,y+particle.y-particle.radius,particle.radius*2,particle.radius*2);
       context.restore();
     }
     return true;

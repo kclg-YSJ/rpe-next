@@ -178,7 +178,14 @@ test('sub-tick musical timings remain distinct; malformed official noise fails w
   const tempo = new TempoMap([{ bpm: 220.5, startTime: [0, 0, 1] }]);
   assert.ok(tempo.seconds(area.moveXEvents[0].startTime) < tempo.seconds(area.moveXEvents[0].endTime));
   near(tempo.seconds(area.appearTime), 112.44897, 1e-9);
-  assert.throws(() => convertOfficialNoiseAreas([areaSource({ enableTime: 5 })], 120), /blockAreaList\[0\].*enableTime/);
+  for (const disableTime of [4, 4.9999999, -1]) {
+    const reversed = areaSource({ enableTime: 5, disableTime, moveEvents: [{ time: 2, endPosition: { x: .6, y: .2 } }] });
+    const [empty, valid] = parseDocument(JSON.stringify(sourceChart([reversed, areaSource()]))).blockAreaList;
+    assert.deepEqual(empty.activeIntervals, []);
+    assert.equal(valid.activeIntervals.length, 1);
+    assert.deepEqual(empty.moveXEvents, convertOfficialNoiseAreas([{ ...reversed, enableTime: 2, disableTime: 4 }], 120)[0].moveXEvents);
+  }
+  assert.throws(() => convertOfficialNoiseAreas([areaSource({ enableTime: 'bad' })], 120), /enableTime/);
   assert.throws(() => convertOfficialNoiseAreas([areaSource({ moveEvents: [{ time: 1, endPosition: { x: 0.5, y: 0.5 }, easeTypeX: 99 }] })], 120), /blockAreaList\[0\].moveEvents\[0\]/);
   assert.throws(() => convertOfficialNoiseAreas([areaSource({ rotateEvents: [{ time: 1, rotation: 0 }] })], 120), /anchor.x/);
   assert.throws(() => convertOfficialNoiseAreas([areaSource({ isSubtract: 1 })], 120), /isSubtract/);

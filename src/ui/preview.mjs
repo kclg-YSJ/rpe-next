@@ -366,14 +366,33 @@ export class Preview {
     this.guides = lineGuides(this.forceLineOpacity ? states.map(state => ({ ...state, alpha: 255 })) : states, chart.judgeLineList, order, width, height, scale);
     if (center) for (const guide of this.guides) { guide.x -= center.x * scale; guide.y += center.y * scale; }
     const visibleDivisor = Math.max(divisor, renderViewport.width / scale / 1350);
-    const visibleNotes = new Map(showNotes?order.map(index => [index, this.noteDraft.runtime(this.scene, index)?.visibleNotes(seconds, states[index], (1600 * visibleDivisor + Math.hypot((states[index]?.x ?? 0) - (center?.x ?? 0), (states[index]?.y ?? 0) - (center?.y ?? 0))) / positionScale.y) ?? []]):[]);
+    const visibleNotes = new Map(), holdLines = [], noteLines = [];
     const noteAspects = new Map();
     this.noteHitAreas = [];
     this.noteCenters?.clear();
     const noteOpacity = clamp(this.noteOpacity ?? 1);
+    const stockPack = this.skin?.noteBatchCompatible && this.skin.resourcePack;
+    const holdPadding = stockPack && [false, true].map(highlight => {
+      const picture = stockPack.noteImage?.(2, highlight);
+      const atlas = highlight ? stockPack.info?.holdAtlasMH : stockPack.info?.holdAtlas;
+      return picture && atlas ? Math.max(atlas[0], atlas[1]) / (picture.naturalWidth ?? picture.width) : Infinity;
+    });
     let holdCount = 0, noteCount = 0;
-    for (const entries of visibleNotes.values()) for (const entry of entries) { if (entry.note.type === 2) holdCount++; else noteCount++; }
-    const drawPass = (context, pass) => { for (const index of pass.kind === 'line' ? [pass.index] : order) {
+    if (showNotes) for (const index of order) {
+      const runtime = this.noteDraft.runtime(this.scene, index);
+      if (!runtime) continue;
+      const state = states[index];
+      const radius = (1600 * visibleDivisor + Math.hypot((state?.x ?? 0) - (center?.x ?? 0), (state?.y ?? 0) - (center?.y ?? 0))) / positionScale.y;
+      const entries = runtime.visibleNotes(seconds, state, radius);
+      if (!entries.length) continue;
+      visibleNotes.set(index, entries);
+      let holds = 0;
+      for (const entry of entries) if (entry.note.type === 2) holds++;
+      if (holds) holdLines.push(index);
+      if (holds !== entries.length) noteLines.push(index);
+      holdCount += holds; noteCount += entries.length - holds;
+    }
+    const drawPass = (context, pass) => { for (const index of pass.kind === 'line' ? [pass.index] : pass.kind === 'hold' ? holdLines : noteLines) {
       if (pass.kind === 'line' && ((!this.allLines && index !== selectedLine) || !this.forceLineOpacity && (chart.judgeLineList[index].attachUI || states[index].alpha <= 0) || states[index].scaleX === 0 || states[index].scaleY === 0)) continue;
       const runtime = this.noteDraft.runtime(this.scene, index);
       const state = states[index];
@@ -434,22 +453,31 @@ export class Preview {
         }
         this.noteHitAreas.push(hitArea);
         if (collectCenters) collectCenters.set(entry.index, hitArea);
+        if (holdPadding && note.type === 2) {
+          const margin = Math.abs(noteWidth) / 2 + Math.abs(heightWidth) * holdPadding[highlight ? 1 : 0] + 4;
+          if (Math.max(screenX, tailX) < renderViewport.left - margin || Math.min(screenX, tailX) > renderViewport.left + renderViewport.width + margin ||
+              Math.max(screenY, tailY) < renderViewport.top - margin || Math.min(screenY, tailY) > renderViewport.top + renderViewport.height + margin) continue;
+        }
         context.save();
         context.globalAlpha = clamp(position.alpha) * noteOpacity;
         if (!(context instanceof CountedNoteBatch) && repetitions > 1) context.globalAlpha = 1 - (1 - context.globalAlpha) ** repetitions;
         const tint = note.tint ?? note.color;
-        context.fillStyle = Array.isArray(tint) ? `rgb(${tint.join(',')})` : NOTE_COLORS[note.type];
+        if (!stockPack) context.fillStyle = Array.isArray(tint) ? `rgb(${tint.join(',')})` : NOTE_COLORS[note.type];
         let drawnHold = false;
         if (note.type === 2) drawnHold = this.skin?.hold(context, horizontal, -position.y * scale, -position.tail * scale, baseNoteWidth, highlight, position.showHead, tint, baseHeightWidth, noteIsAbove(note) ? 1 : -1);
         if (note.type === 2 && !drawnHold) {
+          if (stockPack) context.fillStyle = Array.isArray(tint) ? `rgb(${tint.join(',')})` : NOTE_COLORS[note.type];
           context.globalAlpha *= 0.55;
           context.fillRect(horizontal - noteWidth / 2, -position.tail * scale, noteWidth, (position.tail - position.y) * scale);
           context.globalAlpha = clamp(position.alpha) * noteOpacity;
         }
         if (position.showHead && !drawnHold) {
           context.translate(horizontal, -position.y * scale);
-          context.transform(1, 0, skew, 1, 0, 0);
-          if (!this.skin?.head(context, note.type, 0, 0, baseNoteWidth, highlight, tint, 5, baseHeightWidth)) context.fillRect(-noteWidth / 2, -2, noteWidth, 4);
+          if (skew) context.transform(1, 0, skew, 1, 0, 0);
+          if (!this.skin?.head(context, note.type, 0, 0, baseNoteWidth, highlight, tint, 5, baseHeightWidth)) {
+            if (stockPack) context.fillStyle = Array.isArray(tint) ? `rgb(${tint.join(',')})` : NOTE_COLORS[note.type];
+            context.fillRect(-noteWidth / 2, -2, noteWidth, 4);
+          }
         }
         context.restore();
       }
@@ -457,6 +485,7 @@ export class Preview {
     } };
     for (const pass of this.passes) {
       if(pass.kind==='line'?!showLines:!showNotes)continue;
+      if (pass.kind === 'line') { drawPass(context, pass); continue; }
       const compatible = !this.noteBatch.failed && this.skin?.noteBatchCompatible;
       const dense = compatible && (this.largeChartView ? pass.kind !== 'line' && CountedNoteBatch.compatible(this.skin) : pass.kind === 'hold' ? holdCount > 512 && holdBatchWithinBudget(visibleNotes, states, seconds, this.noteSize, scale, width, height, this.skin) : pass.kind === 'note' && noteCount > 512);
       const firstHit = this.noteHitAreas.length;
@@ -471,10 +500,14 @@ export class Preview {
   }
 
   drawHits(context, seconds, order, originX, originY, scale, positionScale, renderViewport, width, height, allowBatch = true, style = null) {
-    const buckets = order.map(index => {
-      const runtime = this.noteDraft.runtime(this.scene, index), lifetime = style?.lifetime ?? this.skin?.hitLifetime ?? Math.max(HIT_DURATION, 2 / 3);
-      return [index, runtime ? runtime.previewHits ? runtime.previewHits(seconds, this.effectsSince, lifetime) : recentHits(runtime, seconds, this.effectsSince, lifetime) : []];
-    });
+    const lifetime = style?.lifetime ?? this.skin?.hitLifetime ?? Math.max(HIT_DURATION, 2 / 3);
+    const buckets = [];
+    for (const index of order) {
+      const runtime = this.noteDraft.runtime(this.scene, index);
+      if (!runtime) continue;
+      const hits = runtime.previewHits ? runtime.previewHits(seconds, this.effectsSince, lifetime) : recentHits(runtime, seconds, this.effectsSince, lifetime);
+      if (hits.length) buckets.push([index, hits]);
+    }
     const target = allowBatch && this.skin?.hitBatchCompatible && buckets.reduce((total, bucket) => total + bucket[1].length, 0) > 128 ? this.hitBatch.begin(context, width, height, this.skin) ?? context : context;
     try {
       const hitStates = new Map();
@@ -503,7 +536,7 @@ export class Preview {
           const picture = frame === null ? null : this.skin?.tinted(`img-${frame}`, entry.note.tintHitEffects ?? [255, 236, 160]);
           if (picture) target.drawImage(picture, horizontal - size / 2, vertical - size / 2, size, size);
           target.fillStyle = `rgb(${(entry.note.tintHitEffects ?? [255, 236, 160]).join(',')})`;
-          for (const particle of hitParticles(seconds - time, index * 65537 + seed, this.noteSize * scale)) {
+          for (const particle of hitParticles(seconds - time, index * 65537 + seed, this.noteSize * scale, this.particles ??= [])) {
             target.globalAlpha = particle.alpha;
             target.fillRect(horizontal + particle.x - particle.radius, vertical + particle.y - particle.radius, particle.radius * 2, particle.radius * 2);
           }

@@ -73,6 +73,7 @@ export const DEFAULT_EDITOR_PREFERENCES = Object.freeze({
   "toolbarMode": "icons",
   "analysisEnabled": false,
   "analysisMode": "waveform",
+  "analysisHop": 512,
   "analysisAlpha": 0.2,
   "analysisWidth": 0.62,
   "notesOnly": false,

@@ -4,7 +4,7 @@ import { shaderEvents } from '../core/shader-events.mjs';
 
 export const xyOtherAxis = type => type === 'moveXEvents' ? 'moveYEvents' : type === 'moveYEvents' ? 'moveXEvents' : null;
 const intervalKey = event => `${beatValue(event.startTime)}:${beatValue(event.endTime)}`;
-const identity = entry => `${entry.lineIndex}:${entry.type}:${entry.index}`;
+const identity = entry => `${entry.eventLayer ?? ''}:${entry.lineIndex}:${entry.type}:${entry.index}`;
 
 // Called only by enabled edit operations. No chart annotations, background
 // indexes, per-frame scans or assumptions about the X/Y array order.
@@ -12,13 +12,14 @@ export function expandXyEntries(chart, layer, entries) {
   const result = [...entries], seen = new Set(entries.map(identity)), tracks = new Map();
   for (const entry of entries) {
     const type = xyOtherAxis(entry.type); if (!type) continue;
-    const trackKey = `${entry.lineIndex}:${type}`;
+    const sourceLayer = entry.eventLayer ?? layer;
+    const trackKey = `${sourceLayer}:${entry.lineIndex}:${type}`;
     if (!tracks.has(trackKey)) {
-      const grouped = new Map(), events = chart.judgeLineList[entry.lineIndex]?.eventLayers?.[layer]?.[type] ?? [];
+      const grouped = new Map(), events = chart.judgeLineList[entry.lineIndex]?.eventLayers?.[sourceLayer]?.[type] ?? [];
       for (const [index, event] of events.entries()) {
         const key = intervalKey(event);
         if (!grouped.has(key)) grouped.set(key, []);
-        grouped.get(key).push({ lineIndex: entry.lineIndex, type, index, event });
+        grouped.get(key).push({ lineIndex: entry.lineIndex, type, index, event, ...(entry.eventLayer !== undefined ? {eventLayer:sourceLayer} : {}) });
       }
       tracks.set(trackKey, grouped);
     }

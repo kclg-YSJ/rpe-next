@@ -19,16 +19,25 @@ export const BATCH_ACTIONS = [
 ];
 
 export function captureSelection(session) {
-  const events = session.multiLineActive && session.multiLineMode === 'events'
+  const events = session.multiLineActive && (session.multiLineMode === 'events' || session.matchMixed)
     ? [...(session.multiEventSelection ?? new Map())].flatMap(([lineIndex, selection]) => [...selection].map(key => {
       const [type, indexText] = String(key).split(':'); const index = Number(indexText);
       return { type, index, lineIndex, event: eventListAt(session, lineIndex, type)?.[index] };
     })).filter(entry => entry.event)
     : selectedEvents(session).map(entry => ({ ...entry, lineIndex: session.lineIndex }));
-  const notes = session.multiLineActive && session.multiLineMode === 'notes'
+  if (session.matchLayers?.length) {
+    for (const entry of events) entry.eventLayer = session.matchExtended ? 'extended' : session.eventLayer;
+    for (const [eventLayer, lines] of session.matchLayers) for (const [lineIndex, keys] of lines) for (const key of keys) {
+      const [type, position] = key.split(':'), index = Number(position);
+      const event = eventListAt(session,lineIndex,type,eventLayer)[index];
+      if (event) events.push({ type,index,lineIndex,eventLayer,event });
+    }
+  }
+  const notes = session.multiLineActive && (session.multiLineMode === 'notes' || session.matchMixed)
     ? [...(session.multiLineSelection ?? new Map())].flatMap(([lineIndex, selection]) => [...selection].map(index => ({ lineIndex, index, note: session.chart.judgeLineList?.[lineIndex]?.notes?.[index] }))).filter(entry => entry.note)
     : [...session.selection].sort((left, right) => left - right).filter(index => session.notes[index]).map(index => ({ lineIndex: session.lineIndex, index, note: session.notes[index] }));
   return { chart: session.chart, lineIndex: session.lineIndex, eventLayer: session.eventLayer, focus: session.focus,
+    ...(session.matchLayers?.length ? { matchExtended: session.matchExtended } : {}),
     shaderAutoAlign: session.shaderAutoAlign, notes, events, largeSelection: session.largeDocument?.logicalSelection,
     lineOrder: session.multiLineActive ? [...session.multiLineIndices] : undefined };
 }
@@ -44,7 +53,7 @@ export function editCapturedSelection(snapshot, { note = value => value, event =
     let after = rebaseCustomEventValues(entry.event, event(entry.event, entry.type, entry));
     if (entry.type === 'paintEvents' && snapshot.shaderAutoAlign !== false && beatValue(after.startTime) !== beatValue(entry.event.startTime)) after = alignShaderParameters(after);
     const sourceLineIndex = entry.lineIndex ?? snapshot.lineIndex;
-    changes.push({ kind: 'events', type: entry.type, index: entry.index, sourceLineIndex, lineIndex: target(sourceLineIndex), before: entry.event, after });
+    changes.push({ kind: 'events', ...(entry.eventLayer !== undefined ? { eventLayer:entry.eventLayer } : {}), type: entry.type, index: entry.index, sourceLineIndex, lineIndex: target(sourceLineIndex), before: entry.event, after });
   }
   const sourceLines = new Set(changes.map(change => change.sourceLineIndex));
   const lineIndex = sourceLines.size > 1 ? snapshot.lineIndex : target(snapshot.lineIndex);
@@ -63,6 +72,13 @@ export function commitSelectionEdit(session, result, label) {
   session.eventSelection = result.multiEventSelection ? new Set(result.multiEventSelection.get(session.lineIndex) ?? []) : result.eventSelection;
   if (result.multiLineSelection) session.multiLineSelection = new Map([...result.multiLineSelection].map(([line, values]) => [line, new Set(values)]));
   if (result.multiEventSelection) session.multiEventSelection = new Map([...result.multiEventSelection].map(([line, values]) => [line, new Set(values)]));
+  if (session.matchAnchor || result.matchLayers) {
+    session.matchLayers = result.matchLayers;
+    session.matchExtended = result.matchExtended;
+    session.matchMixed = Boolean(session.multiLineSelection.size && (session.multiEventSelection.size || result.matchLayers?.length));
+    session.matchExtras = null;
+    session.matchAnchor = null;
+  }
   session.commit(label, result.chart, beforeSelection);
   if (hasEventValueMemory(session) && session.chart === result.chart) for (const change of (result.changes ?? []).slice(0, EVENT_VALUE_MEMORY_LIMIT)) {
     if (change.kind === 'events') rememberEventValueChange(session, change.before, change.after, undefined, { type: change.type, index: change.index });

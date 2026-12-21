@@ -125,6 +125,70 @@ test('浏览器不支持 PCM 媒体时回退原音乐，保持解码样本可用
   } finally { globalThis.Audio = original; }
 });
 
+test('加载期间保留最后一次进度条比例，后续绝对定位和负时间优先', async () => {
+  for (const target of [undefined, 12, -0.32]) {
+    const { audio, context } = setup(); audio.media = null;
+    const playback = new EditorPlayback(audio, { stop() {} }, () => {});
+    let resolveAudio;
+    context.decodeAudioData = () => new Promise(resolve => { resolveAudio = resolve; });
+    const load = audio.load(new ArrayBuffer(4));
+    playback.seek(150, true, .25);
+    playback.seek(300, true, .5);
+    if (target !== undefined) playback.seek(target);
+    resolveAudio({ duration: 120 });
+    assert.equal(await load, true);
+    assert.equal(audio.time, target ?? 60);
+    assert.equal(audio.playing, false);
+    assert.equal(audio.loading, null);
+  }
+});
+
+test('解码完成时按正在播放的时钟接入声音，保留手动暂停和最新定位', async () => {
+  for (const pause of [false, true]) {
+    const { audio, context, starts } = setup(); audio.media = null;
+    let resolveAudio;
+    context.decodeAudioData = () => new Promise(resolve => { resolveAudio = resolve; });
+    const load = audio.load(new ArrayBuffer(4));
+    audio.seek(12); await audio.play(); context.currentTime = 1.25;
+    if (pause) audio.pause();
+    context.currentTime = 2;
+    resolveAudio({ duration: 120 }); await load;
+    assert.equal(audio.playing, !pause);
+    assert.equal(audio.time, pause ? 13.25 : 14);
+    assert.equal(starts.length, pause ? 0 : 1);
+    if (!pause) assert.equal(starts[0].offset, 14);
+  }
+});
+
+test('读取到时长即可按真实秒数拖动，旧任务结束不覆盖新谱', async () => {
+  const original = globalThis.Audio;
+  class MetadataMedia extends SeekingMedia {
+    set src(value) { queueMicrotask(() => this.onloadedmetadata?.()); }
+  }
+  globalThis.Audio = MetadataMedia;
+  const { audio, context } = setup(); audio.media = null;
+  const callbacks = [];
+  context.createMediaElementSource = () => ({ connect() {}, disconnect() {} });
+  context.decodeAudioData = () => new Promise(resolve => callbacks.push(resolve));
+  try {
+    const first = audio.load(new ArrayBuffer(4));
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(audio.duration, 120);
+    audio.seek(39);
+    audio.clear();
+    const second = audio.load(new ArrayBuffer(4));
+    await Promise.resolve(); await Promise.resolve();
+    audio.seek(45);
+    callbacks[0](null); assert.equal(await first, false);
+    assert.ok(audio.loading);
+    callbacks[1](null); assert.equal(await second, true);
+    assert.equal(audio.time, 45);
+    assert.equal(audio.playbackMedia.target, 45);
+    audio.playbackMedia.finishSeek();
+    assert.equal(audio.playbackMedia.currentTime, 45);
+  } finally { audio.clear(); globalThis.Audio = original; }
+});
+
 test('PCM 转换途中清空音乐，不会把已取消的音乐重新装入', async () => {
   const original = globalThis.Audio;
   class LoadedMedia extends SeekingMedia {

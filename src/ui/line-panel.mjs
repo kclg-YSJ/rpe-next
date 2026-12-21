@@ -111,6 +111,7 @@ export class LinePanel {
     const hasNamedGroups = names.slice(1).some((unused, groupIndex) => groupLineIndices(chart, groupIndex + 1).length > 0);
     const createRow = (index, line) => {
       const button = document.createElement('button'); button.type = 'button'; button.className = index === session.lineIndex ? 'active' : '';
+      button.dataset.findLine = index;
       const number = document.createElement('span'); number.className = 'line-list-index'; number.textContent = String(index).padStart(2, '0');
       const name = document.createElement('span'); name.className = 'line-list-name'; name.textContent = lineNameLabel(line, index);
       const features = lineFeatureLabels(line);

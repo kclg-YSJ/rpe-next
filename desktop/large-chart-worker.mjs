@@ -6,11 +6,23 @@ try {
   const summary = workerData.project ? await store.restoreDatabase(workerData.project) : await store.import(workerData.source);
   parentPort.postMessage({ ready: summary });
   let queue=Promise.resolve();
+  const searches = new Map();
   parentPort.on('message', request => {
+    if (request.method === 'findCancel') {
+      searches.get(request.value.job)?.abort();
+      parentPort.postMessage({ id: request.id, result: true });
+      return;
+    }
+    const controller = ['findChart','replaceChartMatches'].includes(request.method) ? new AbortController() : null;
+    if (controller) searches.set(request.value.job, controller);
     queue=queue.catch(()=>{}).then(async()=>{
       try {
         let result;
-        if(request.method==='window')result=store.window({...request.value,packed:true});
+        if (controller) {
+          try { result = await store.findChart(request.value, request.method === 'replaceChartMatches', controller.signal); }
+          finally { searches.delete(request.value.job); }
+        }
+        else if(request.method==='window')result=store.window({...request.value,packed:true});
         else if(request.method==='editable')result=await store.editable();
         else if(request.method==='page')result=store.page(request.value);
         else if(request.method==='edit')result=await store.edit(request.value);

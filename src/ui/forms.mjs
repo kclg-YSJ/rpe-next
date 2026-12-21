@@ -59,9 +59,10 @@ export function renderMetadataPanel(session, host, onCommit) {
 export function renderBpmPanel(session, host) {
   host.replaceChildren(); const rows = [];
   const content = document.createElement('div'); content.className = 'bpm-rows'; host.append(content);
-  const add = entry => {
+  const add = (entry, index) => {
     const row = document.createElement('div'); row.className = 'bpm-row'; const time = document.createElement('input'); time.setAttribute('aria-label', t('forms.s7abdebb')); time.value = formatBeat(entry.startTime); const bpm = document.createElement('input'); bpm.type = 'number'; bpm.step = 'any'; bpm.setAttribute('aria-label', t('forms.sf031e6e')); bpm.value = entry.bpm; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = t('forms.s3755f56');
     const record = { row, time, bpm, original: entry, removed: false }; rows.push(record); remove.onclick = () => { record.removed = true; row.remove(); }; row.append(time, bpm, remove);
+    if (index !== undefined) row.dataset.bpmIndex = index;
     content.append(row);
   };
   session.chart.BPMList.forEach(add);

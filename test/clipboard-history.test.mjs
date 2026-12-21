@@ -4,6 +4,28 @@ import { ClipboardHistory } from '../src/application/clipboard-history.mjs';
 import { copyObjects, deleteObjects, pasteObjects } from '../src/application/clipboard.mjs';
 import { captureSelection, selectionScaleAnchor } from '../src/application/batch-edit.mjs';
 import { EditorSession } from '../src/application/session.mjs';
+import { createNoiseArea } from '../src/core/noise-areas.mjs';
+
+test('噪域及内部事件支持保留、去重、固定、恢复，Esc 清空后可从历史重新选择', () => {
+  const session = new EditorSession(), history = new ClipboardHistory();
+  const area = { ...createNoiseArea(), editorPositionX: 88 };
+  const copy = { start: 0, entries: [{ type: 'area', value: area }] };
+  history.rememberNoise(session, copy);
+  const first = history.activeId;
+  history.pin(first);
+  history.rememberNoise(session, copy);
+  history.clearNoise();
+  assert.equal(history.activeId, null);
+  area.editorPositionX = 92;
+  history.rememberNoise(session, { start: 0, entries: [{ type: 'activeIntervals', value: { startTime: [0,0,1], endTime: [1,0,1], readyFlash: .5 } }] });
+  const restored = new ClipboardHistory();
+  restored.restore(JSON.parse(JSON.stringify(history.entries)));
+  assert.equal(restored.entries.length, 2);
+  assert.equal(restored.use(session, first), false);
+  assert.equal(restored.useNoise(first).entries[0].value.editorPositionX, 88);
+  restored.clearUnpinned();
+  assert.deepEqual(restored.entries.map(item => item.id), [first]);
+});
 import { createChart, createNote } from '../src/core/chart.mjs';
 import { LineRuntime } from '../src/core/scene.mjs';
 import { TempoMap } from '../src/core/tempo.mjs';

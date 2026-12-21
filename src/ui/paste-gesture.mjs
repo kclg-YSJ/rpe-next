@@ -10,6 +10,7 @@ export class PasteGesture {
     if (this.pending || event.repeat) return;
     const pending = { context, key: shortcutKey(event), opened: false, releaseKeys: ['CONTROL', 'META', ...(event.shiftKey ? ['SHIFT'] : []), ...(event.altKey ? ['ALT'] : [])] };
     this.pending = pending;
+    pending.started = event.timeStamp;
     try {
       pending.timer = this.schedule(() => {
         if (this.pending !== pending) return;
@@ -25,7 +26,10 @@ export class PasteGesture {
     const pending = this.pending;
     if (!pending || ![pending.key, ...pending.releaseKeys].includes(shortcutKey(event))) return false;
     event.preventDefault(); this.cancel();
-    if (!pending.opened && this.valid(pending.context)) this.paste(pending.context);
+    if (!pending.opened && this.valid(pending.context)) {
+      if (event.timeStamp - pending.started >= this.delay) this.open();
+      else this.paste(pending.context);
+    }
     return true;
   }
 

@@ -134,7 +134,8 @@ test('空格优先播放涵盖非文本控件，文本和组合输入豁免；�
   assert.equal(isPlaybackSpace({ key: ' ', isComposing: true }), false);
   const preference = migratePreferences('{"showViewUI":true}'); assert.equal(preference.settings.showGameUI, true);
   assert.equal(shortcutAction({ key: 'n', altKey: true }, preference), 'SwitchUI');
-  assert.equal(shortcutAction({ key: 'f', ctrlKey: true }, preference), 'CurveBegin');
-  assert.equal(shortcutAction({ key: 'g', ctrlKey: true }, preference), 'CurveEnd');
+  assert.equal(shortcutAction({ key: 'f', ctrlKey: true }, preference), 'ChartFind');
+  assert.equal(shortcutAction({ key: 'f', ctrlKey: true, shiftKey: true }, preference), 'CurveBegin');
+  assert.equal(shortcutAction({ key: 'g', ctrlKey: true, shiftKey: true }, preference), 'CurveEnd');
   assert.deepEqual(normalizeEditorPreferences({ notesOnly: true, showGameUI: true, cameraX: 540, viewDivisor: 2, scale: 333 }), { scale: 333, cameraX: 540, viewDivisor: 2, notesOnly: true, showGameUI: true });
 });

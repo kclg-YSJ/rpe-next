@@ -174,6 +174,7 @@ export function previewMultiEdit(snapshot, kind, options = {}) {
       const sourceLine = Number.isInteger(entry.lineIndex) ? entry.lineIndex : snapshot.lineIndex;
       const after = structuredClone(entry.before); const scope = scopeFor(after, kind, sourceLine, index, filtered.length);
       const change = { kind, type: entry.type, index: entry.index, before: entry.before, after, sourceLineIndex: sourceLine, lineIndex: sourceLine, copy: false };
+      if (entry.eventLayer !== undefined) change.eventLayer = entry.eventLayer;
       if (scriptMode) {
         for (const statement of script) {
           const value = statement.evaluate(scope); const previous = scope[statement.field];
@@ -225,13 +226,14 @@ export function previewEventClones(snapshot, options = {}) {
   const random = randomSource(options.seed ?? 1); const modifiers = new Map();
   for (const type of ['moveXEvents', 'moveYEvents', 'rotateEvents', 'alphaEvents']) modifiers.set(type, distribution(options.channels?.[type] ?? {}, random));
   const changes = [];
-  for (const { type, index, event, lineIndex: sourceLineIndex = snapshot.lineIndex } of snapshot.events) {
+  for (const { type, index, event, eventLayer, lineIndex: sourceLineIndex = snapshot.lineIndex } of snapshot.events) {
     targets.forEach((lineIndex, targetIndex) => {
       const offset = targetIndex * increment; const after = structuredClone(event);
       after.startTime = fromNumber(beatValue(event.startTime) + offset); after.endTime = fromNumber(beatValue(event.endTime) + offset);
       const modifier = modifiers.get(type);
       if (modifier) { const value = modifier(targetIndex, targets.length > 1 ? targetIndex / (targets.length - 1) : 0); if (value !== null) { after.start += value; after.end += value; } }
       const change = { kind: 'events', type, index, before: event, after, sourceLineIndex, lineIndex, copy: true };
+      if (eventLayer !== undefined) change.eventLayer = eventLayer;
       validateChange(change, snapshot.chart.judgeLineList.length, snapshot); changes.push(change);
     });
   }

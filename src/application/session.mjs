@@ -2,7 +2,7 @@ import { History } from './history.mjs';
 import { integerChartAlpha } from '../core/alpha-values.mjs';
 import { createChart } from '../core/chart.mjs';
 import { beatValue, fromNumber } from '../core/beat.mjs';
-import { selectionState, sameSelection, remapSelection, restoreSelection } from './selection-history.mjs';
+import { selectionState, sameSelection, remapSelection, restoreSelection, updateMatchSelection } from './selection-history.mjs';
 import { emitModHook } from '../core/mod-hooks.mjs';
 import { t } from '../i18n.mjs';
 import { normalizeLineGroups } from '../core/line-groups.mjs';
@@ -106,7 +106,7 @@ export class EditorSession extends EventTarget {
   removeMinimumMultiLine() {
     if (this.multiLineIndices.length) this.removeMultiLine(Math.min(...this.multiLineIndices));
   }
-  notify() { this.largeDocument?.selectionChanged(); this.dispatchEvent(new Event('change')); }
+  notify() { updateMatchSelection(this); this.largeDocument?.selectionChanged(); this.dispatchEvent(new Event('change')); }
 
   selectionState() { return selectionState(this); }
 

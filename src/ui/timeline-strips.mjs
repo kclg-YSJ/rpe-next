@@ -94,6 +94,7 @@ export class TimelineStrips {
       if (canvas === this.history) {
         drawSelectionRange(context, width, height, duration, selectionRange);
         drawSelectionRange(context, width, height, duration, clipboardTimeRange(session, tempo), CLIPBOARD_RANGE_COLOR);
+        this.findHighlights?.strip(canvas.getContext('2d'),width,height,layer,extended,duration);
       }
     }
   }

@@ -1,7 +1,39 @@
 import { eventList, eventKey } from './event-commands.mjs';
 
+export function resetMatchSelection(session) {
+  session.matchLayers = null;
+  session.matchMixed = false;
+  session.matchExtras = null;
+  session.matchAnchor = null;
+}
+
+export function updateMatchSelection(session) {
+  if (!session.matchLayers?.length && !session.matchMixed && !session.matchExtras?.length) return;
+  const anchor = [session.largeDocument?.revision ?? session.chart,session.eventLayer,session.multiLineEnabled,
+    session.selection,session.eventSelection,session.multiLineSelection,session.multiEventSelection,
+    session.selection.size,session.eventSelection.size,session.multiLineSelection.size,session.multiEventSelection.size];
+  if (session.matchAnchor && anchor.some((entry,index)=>session.matchAnchor[index] !== entry)) resetMatchSelection(session);
+  else session.matchAnchor = anchor;
+}
+
+export function showMatchLayer(session, target) {
+  if (!session.matchLayers?.length) return false;
+  const current = session.matchExtended ? 'extended' : session.eventLayer;
+  if (target === current) return true;
+  const found = session.matchLayers.find(([layer])=>layer === target);
+  const outgoing = [...session.multiEventSelection].map(([line,keys])=>[line,[...keys]]);
+  session.matchLayers = session.matchLayers.filter(entry=>entry!==found);
+  if (outgoing.length) session.matchLayers.push([current,outgoing]);
+  session.matchExtended = target === 'extended';
+  session.multiEventSelection = new Map((found?.[1] ?? []).map(([line,keys])=>[line,new Set(keys)]));
+  session.eventSelection = new Set(session.multiEventSelection.get(session.lineIndex));
+  session.matchAnchor = null;
+  return true;
+}
+
 export function selectionState(session) {
   return { lineIndex: session.lineIndex, eventLayer: session.eventLayer, focus: session.focus,
+    ...(session.matchLayers?.length || session.matchMixed ? { matchLayers:session.matchLayers, matchMixed:session.matchMixed, matchExtended:session.matchExtended } : {}),
     selection: [...session.selection].sort((left, right) => left - right), eventSelection: [...session.eventSelection].sort(),
     multiLineSelection: [...(session.multiLineSelection ?? new Map())].map(([line, values]) => [line, [...values].sort((left, right) => left - right)]).sort((left, right) => left[0] - right[0]),
     multiEventSelection: [...(session.multiEventSelection ?? new Map())].map(([line, values]) => [line, [...values].sort()]).sort((left, right) => left[0] - right[0]),
@@ -10,6 +42,7 @@ export function selectionState(session) {
 
 export function sameSelection(left, right) {
   return Boolean(right && left.lineIndex === right.lineIndex && left.eventLayer === right.eventLayer && left.focus === right.focus
+    && Boolean(left.matchMixed) === Boolean(right.matchMixed) && JSON.stringify(left.matchLayers ?? []) === JSON.stringify(right.matchLayers ?? [])
     && left.multiLineEnabled === right.multiLineEnabled && left.multiLineMode === right.multiLineMode && left.multiLineMerge === right.multiLineMerge
     && (left.multiLineExpression ?? '') === (right.multiLineExpression ?? '')
     && JSON.stringify(left.multiLineIndices ?? []) === JSON.stringify(right.multiLineIndices ?? [])
@@ -73,10 +106,14 @@ export function remapSelection(source, target, state) {
     const mapped = lines.findIndex(line => line._rpeCollabId === identity);
     return mapped < 0 ? [] : [mapped];
   });
-  return { ...state, lineIndex, selection, eventSelection, multiLineSelection, multiEventSelection, multiLineIndices };
+  return { ...state, matchLayers: undefined, matchMixed: false, lineIndex, selection, eventSelection, multiLineSelection, multiEventSelection, multiLineIndices };
 }
 
 export function restoreSelection(session, state) {
+  resetMatchSelection(session);
+  session.matchLayers = state.matchLayers;
+  session.matchExtended = state.matchExtended;
+  session.matchMixed = state.matchMixed;
   session.lineIndex = Math.max(0, Math.min(state.lineIndex, (session.chart.judgeLineList?.length ?? 0) - 1));
   session.eventLayer = state.eventLayer; session.focus = state.focus;
   session.selection = new Set(state.selection.filter(index => session.notes[index]));

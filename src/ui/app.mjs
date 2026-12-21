@@ -27,7 +27,7 @@ import { DirectPlacement } from './direct-placement.mjs';
 import { QuickCurve } from './quick-curve.mjs';
 import { renderProperties, disposeNoteProperties } from './inspector.mjs';
 import { showDialog, editJson, choose, confirmAction, dialogOpen } from './dialog.mjs';
-import { migratePreferences, shortcutAction, shortcutReleased, shortcutMatches, DEFAULT_HOTKEYS } from '../core/preferences.mjs';
+import { editorHotkeys, migratePreferences, shortcutAction, shortcutReleased, shortcutMatches, DEFAULT_HOTKEYS } from '../core/preferences.mjs';
 import { directoryEntries, uploadedEntries, scanMigration } from '../platform/migration.mjs';
 import { readProject, readPreferences, storePreferences, storeProject, readClipboardHistory, storeClipboardHistory, subscribeLibrary } from '../platform/library.mjs';
 import { storageFailure, requestPersistence } from '../platform/storage.mjs';
@@ -72,8 +72,10 @@ import { shaderAssetPath } from '../core/shader-assets.mjs';
 import { shaderAssetLabel } from '../core/shader-source-info.mjs';
 import { renderMetadataPanel, renderBpmPanel } from './forms.mjs';
 import { EditorPlayback } from '../application/playback.mjs';
+import { showMatchLayer } from '../application/selection-history.mjs';
 import { readEditorPreferences, writeEditorPreferences } from '../platform/editor-preferences.mjs';
 import { ProjectHome } from './home.mjs';
+import { ProjectLoading } from './project-loading.mjs';
 import { createSettingsPanel } from './settings.mjs';
 import { DictationInput } from './dictation.mjs';
 import { currentLocale, setLocale, t } from '../i18n.mjs';
@@ -323,6 +325,8 @@ function shaderDisplayName(event) {
 timeline.shaderLabel = shaderDisplayName;
 const noiseEditor = new NoiseAreaEditor(element('#noise-panel'), element('#noise-editor-canvas'), () => ({ session, tempo, timeline, preview, realtimePreview, previewVisible: preview.visible, seconds: chartSeconds, sampleAutoFit: element('#sample-auto-fit').checked }), {
   batchVisible: () => activePaneName === 'noise-properties',
+  rememberClipboard: value => clipboardHistory.rememberNoise(session, value),
+  clearClipboard: () => clipboardHistory.clearNoise(),
   commit: (label, chart) => session.commit(label, chart), invalidate, notify, activate: activatePane,
   onContextMenu: event => openTimelineContextMenu(event),
   pause: () => playback.pause(), seek: beat => seekBeat(beat), wheel: event => previewWheel(event),
@@ -475,6 +479,14 @@ const assetLibrary = new AssetLibraryPanel(element('#asset-library'), () => ({ a
     await nativeStorage.call('openAssetFolder', libraryProject.id, path, folder);
   } : undefined,
 });
+const cloneSingleEvent = document.createElement('button');
+cloneSingleEvent.type = 'button'; cloneSingleEvent.id = 'clone-single-event'; cloneSingleEvent.hidden = true;
+cloneSingleEvent.textContent = t('multi-edit.s6e60458'); cloneSingleEvent.title = t('multi-edit.s1ead29e');
+element('#event-selection-count').after(cloneSingleEvent);
+cloneSingleEvent.onclick = () => {
+  if (session.multiSelectionIntent !== 'events' || selectionCounts(session).events !== 1) return;
+  activatePane('multi'); multiEdit.open('events', 'clone');
+};
 const clipboardHistory = new ClipboardHistory();
 const selectionOverlay = new SelectionOverlay(element('.stage'), timeline);
 const linePicker = new PreviewLinePicker();
@@ -494,10 +506,17 @@ function clipboardTargetLine() {
     : timeline.lineIndexAt(timeline.cursor?.x ?? 0, timeline.notesCanvas.clientWidth, 'notes');
 }
 const pasteGesture = new PasteGesture({
-  paste: context => { try { pasteObjects(session, context.beat, { ...timeline.clipboardMode, targetLineIndex: clipboardTargetLine() }); } catch (error) { reportError(error); } },
+  paste: context => {
+    try {
+      if (context.noise) noiseEditor.paste(context.cursor);
+      else pasteObjects(session, context.beat, { ...timeline.clipboardMode, targetLineIndex: clipboardTargetLine() });
+    } catch (error) { reportError(error); }
+  },
   open: () => { activatePane('clipboard'); renderClipboardPanel(); },
   reportError: error => notify(t('app.s70852e2', { p0: error.message }), 'error'),
-  valid: context => context.session === session && context.chart === session.chart && context.layer === timeline.layer && !atHome && (!preview.visible || directPlacement.active) && !dialogOpen() && !isTextEntry(document.activeElement),
+  valid: context => context.session === session && context.chart === session.chart && context.layer === timeline.layer
+    && context.noise === noiseEditor.active && (!context.noise || !noiseEditor.sampleMode && context.target === noiseEditor.selected && context.clipboard === noiseEditor.clipboard)
+    && !atHome && (!preview.visible || directPlacement.active) && !dialogOpen() && !isTextEntry(document.activeElement),
 });
 window.addEventListener('blur', () => pasteGesture.cancel());
 document.addEventListener('focusin', event => { if (isTextEntry(event.target)) pasteGesture.cancel(); });
@@ -811,8 +830,12 @@ element('#preview').addEventListener('pointermove', event => {
 });
 element('#preview').addEventListener('pointerleave', event => { if (!element('#note-source-toast')?.contains(event.relatedTarget)) clearNoteSourceToast(); });
 timeline.previewPick = () => false;
+const projectLoading = new ProjectLoading(element('#project-loading'));
+let openRequest = 0;
 const home = new ProjectHome(async id => {
-  const project = await readProject(id);
+  const request = ++openRequest;
+  const project = await projectLoading.track('chart', readProject(id));
+  if (request !== openRequest) return;
   if (!project) throw new Error(t('app.s4572dcf'));
   guardReplace(() => loadCandidate({ chart: project.chart, name: project.chartName, info: project.info, project }, new Map(project.assets)).catch(reportError));
 }, reportError, project => {
@@ -874,6 +897,8 @@ subscribeLibrary(change => {
 
 function setHome(visible) {
   checkpointEditTime();
+  if (visible) chartFind?.close();
+  if (visible) { openRequest++; projectLoading.clear(); }
   if (visible) closeShaderWorkspace();
   if (visible) speedCurve.close();
   if (visible) performanceMonitor?.finish('interrupted');
@@ -994,7 +1019,7 @@ function persistEditor() {
     multiLineEventVisibility: timeline.multiLineEventVisibility,
     realtime: realtimePreview.visible, realtimeAlpha: Number(element('#realtime-alpha').value), volume: audio.volume, hitVolume: hitSounds.volume,
     hitEnabled: hitSounds.enabled, allLines: preview.allLines, toolbarMode: editorPreferences.toolbarMode ?? 'icons',
-    analysisEnabled: audioAnalysis.enabled, analysisMode: audioAnalysis.mode, analysisAlpha: audioAnalysis.alpha, analysisWidth: audioAnalysis.width };
+    analysisEnabled: audioAnalysis.enabled, analysisMode: audioAnalysis.mode, analysisHop: audioAnalysis.hop, analysisAlpha: audioAnalysis.alpha, analysisWidth: audioAnalysis.width };
   try { writeEditorPreferences(editorPreferences); } catch (error) { status(t('app.s0971abd', { p0: error.message })); }
 }
 
@@ -1207,6 +1232,7 @@ function renderSession() {
   syncProjectFolderButton();
   if (!session.liveBeatEdit) element('#offset').value = session.chart.META.offset ?? 0;
   const { notes: selectedNoteCount, events: selectedEventCount } = selectionCounts(session);
+  cloneSingleEvent.hidden = session.focus !== 'events' || session.multiSelectionIntent !== 'events' || selectedEventCount !== 1;
   if (guideTool.selected && (selectedNoteCount || selectedEventCount)) guideTool.clear();
   element('#selection-info').textContent = session.focus === 'events' ? t('app.sa922b31', { p0: selectedEventCount }) : t('app.s4112683', { p0: selectedNoteCount });
   element('#undo').disabled = session.largeDocument?.busy || !session.history.undoStack.length;
@@ -1257,7 +1283,7 @@ function renderSession() {
   }
   const multiEventSignature = [...(session.multiEventSelection ?? new Map())].map(([line, values]) => `${line}:${[...values].sort().join(',')}`).sort().join('|');
   const multiNoteSignature = [...(session.multiLineSelection ?? new Map())].map(([line, values]) => `${line}:${[...values].sort((left, right) => left - right).join(',')}`).sort().join('|');
-  const selectionSignature = `${session.lineIndex}:${session.eventLayer}|${session.focus}|${[...session.selection].sort((left, right) => left - right).join(',')}|${[...session.eventSelection].sort().join(',')}|${multiNoteSignature}|${multiEventSignature}|${session.largeDocument?.logicalSelection?.token??''}`;
+  const selectionSignature = `${session.lineIndex}:${session.eventLayer}|${session.focus}|${session.multiSelectionIntent === 'events'}|${[...session.selection].sort((left, right) => left - right).join(',')}|${[...session.eventSelection].sort().join(',')}|${multiNoteSignature}|${multiEventSignature}|${session.largeDocument?.logicalSelection?.token??''}`;
   const selectionRangeMode = session.multiLineActive ? session.multiLineMode : 'single';
   if (!timelineStrips.options.historyStrip) { timeline.selectionTimeRange = null; timeline.selectionRangeChart = null; }
   else if (timeline.selectionRangeChart !== session.chart || timeline.selectionRangeSignature !== selectionSignature || timeline.selectionRangeTempo !== tempo || timeline.selectionRangeMode !== selectionRangeMode) {
@@ -1307,6 +1333,8 @@ session.addEventListener('change', renderSession);
 
 function replaceChart(chart, name, nextAssets = new Map(), nextFolders = [], options = {}) {
   checkpointEditTime();
+  chartFind?.close();
+  openRequest++; projectLoading.clear();
   guideTool.clear();
   guideTool.clearClipboard();
   speedCurve.close();
@@ -1363,7 +1391,7 @@ function replaceChart(chart, name, nextAssets = new Map(), nextFolders = [], opt
   resetEditClock(chart, options.editTime);
   session.recordRecentEdits = timelineStrips.options.historyStrip;
   hitSounds.setProject(chart, assets, name);
-  images.load(chart, assets, name);
+  projectLoading.track('cover', images.load(chart, assets, name, options.info)).catch(reportError);
   timeline.origin = 0;
   timeline.layer = 0;
   timeline.cancelPlacement();
@@ -1381,16 +1409,19 @@ async function openLargeChartDocument(summary) {
   replaceChart(summary.chart, summary.savedPath?.split(/[\\/]/).at(-1) ?? `${summary.chart.META.name || '谱面'}.rpenlarge`);
   largeChartWorkspace = new LargeChartWorkspace(session, summary, { timeline, previews: [preview, realtimePreview], audio, playback, invalidate, reportError });
   largeChartWorkspace.document.range = largeChartWorkspace.range();
-  await largeChartWorkspace.document.refresh();
-  await audio.loadStream(summary.media.music, Math.max(1, summary.endTime + offsetSeconds() + 2)).catch(reportError);
+  const workspace = largeChartWorkspace;
+  const stream = audio.loadStream(summary.media.music, Math.max(1, summary.endTime + offsetSeconds() + 2));
+  await Promise.all([projectLoading.track('chart', workspace.document.refresh()), projectLoading.track('music', stream).catch(reportError)]);
+  if (workspace !== largeChartWorkspace) return;
   element('#music-name').textContent = summary.media.music ? '超大谱音乐（流式播放）' : t('app.sbefb963');
   element('#scrubber').max = String(audio.duration);
   if (summary.media.cover) {
     const image = new Image(); image.src = summary.media.cover;
-    try { await image.decode(); if (image.naturalWidth * image.naturalHeight <= 16 * 1024 ** 2) images.background = image; } catch { /* Cover is optional. */ }
+    try { await projectLoading.track('cover', image.decode()); if (workspace === largeChartWorkspace && image.naturalWidth * image.naturalHeight <= 16 * 1024 ** 2) images.background = image; } catch { /* Cover is optional. */ }
   }
-  await largeChartWorkspace.readPreview(chartSeconds());
-  renderSession();
+  if (workspace !== largeChartWorkspace) return;
+  await workspace.readPreview(chartSeconds());
+  if (workspace === largeChartWorkspace) renderSession();
 }
 
 function guardReplace(action) {
@@ -1410,20 +1441,17 @@ function guardReplace(action) {
 async function loadCandidate(candidate, nextAssets, options = {}) {
   attachExternalEffects([candidate], nextAssets);
   replaceChart(candidate.chart, candidate.name, nextAssets, options.folders ?? candidate.project?.assetFolders ?? [], { ...options, repoId: candidate.project?.vcsId ?? candidate.project?.id,
-    editTime: chartEditSeconds(candidate.chart, candidate.info ?? candidate.project?.info),
+    info: candidate.info, editTime: chartEditSeconds(candidate.chart, candidate.info ?? candidate.project?.info),
     viewStateKey: candidate.project?.id ?? candidate.project?.vcsId, multiLineState: candidate.project?.viewState?.multiLine, spatialLineState: candidate.project?.viewState?.spatialLines });
   libraryProject = candidate.project ?? null;
   if (candidate.project?.vcsId) versionRepoId = candidate.project.vcsId;
   syncProjectFolderButton();
-  images.load(candidate.chart, assets, chartName, candidate.info);
+  const savedLine = candidate.project?.viewState?.lineIndex;
+  if (Number.isInteger(savedLine) && session.chart.judgeLineList?.[savedLine]) session.selectLine(savedLine);
   const references = resourceReferences(candidate.chart, assets, chartName, candidate.info);
   const bytes = assetBytes(assets, references.song, chartName);
   if (bytes) await loadMusic(bytes, references.song, false);
   else if (references.song) status(t('app.s54ac1d5', { p0: references.song }));
-  if (session.chart === candidate.chart && candidate.project?.viewState) {
-    const view = candidate.project.viewState;
-    if (Number.isInteger(view.lineIndex) && session.chart.judgeLineList?.[view.lineIndex]) session.selectLine(view.lineIndex);
-  }
   if (session.chart === candidate.chart && candidate.chart.rpeNextLegacySource?.format === 'phigros-v3') notify(t('app.s2882e27', { p0: candidate.chart.judgeLineList.length, p1: candidate.chart.blockAreaList?.length ?? 0 }), 'success');
 }
 
@@ -1448,10 +1476,12 @@ function loadVersionSnapshot(snapshot, { force = false } = {}) {
 }
 
 async function loadMusic(bytes, name, updateMetadata = true, recordHistory = true) {
-  const chartPosition = chartSeconds();
   playback.pause();
   const loadingSession = session;
-  const loaded = await audio.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), name);
+  const loaded = await projectLoading.track('music', audio.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), name, duration => {
+    element('#scrubber').max = duration;
+    renderTimelineMarkers(); invalidate();
+  }));
   if (!loaded || session !== loadingSession) return false;
   audioAnalysis.setBuffer(audio.buffer);
   assets.set(name, bytes); diagnosticAssetRevision++;
@@ -1463,7 +1493,7 @@ async function loadMusic(bytes, name, updateMetadata = true, recordHistory = tru
     if (recordHistory) session.commit(t('app.s47261a4'), { ...session.chart, META: { ...session.chart.META, song: name } });
     else session.replaceMusicResource(name);
   }
-  playback.seek(chartPosition + offsetSeconds());
+  invalidate();
   return true;
 }
 
@@ -1653,7 +1683,10 @@ listen('#recover', async () => {
 listen('#play', togglePlayback);
 listen('#rewind', () => seekBeat(0));
 listen('#seek', () => seekBeat(beatValue(parseBeat(element('#seek-beat').value))));
-element('#scrubber').addEventListener('input', event => playback.seek(Number(event.target.value)));
+element('#scrubber').addEventListener('input', event => {
+  const seconds = Number(event.target.value);
+  playback.seek(seconds, true, seconds / Number(event.target.max));
+});
 element('#rate').addEventListener('change', event => audio.setRate(Number(event.target.value)));
 element('#offset').addEventListener('change', event => {
   const value = Number(event.target.value);
@@ -1694,8 +1727,10 @@ function updateLayerButtons() {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = index === MAX_BASE_LAYERS ? t('app.s20d7a24') : String(index);
     button.onclick = () => {
       timeline.cancelPlacement(); timeline.extended = index === MAX_BASE_LAYERS;
+      const retained = showMatchLayer(session,timeline.extended ? 'extended' : index);
       if (!timeline.extended) timeline.layer = index;
-      timeline.indexedLayer = null; session.eventLayer = timeline.layer; session.eventSelection.clear();
+      timeline.indexedLayer = null; session.eventLayer = timeline.layer;
+      if (!retained) { session.eventSelection.clear(); session.multiEventSelection.clear(); }
       timeline.eventPlacementType = timeline.eventTypes[0]; session.notify();
     };
     container.append(button);
@@ -1874,12 +1909,26 @@ const clipboardButton = document.createElement('button'); clipboardButton.id = '
 element('[data-panel="chart"] .action-grid').append(clipboardButton);
 function renderClipboardPanel() {
   renderClipboardHistory(element('#clipboard-results'), clipboardHistory, {
-    use: id => { guideTool.clearClipboard(); clipboardHistory.use(session, id); invalidate(); },
+    use: id => {
+      const entry = clipboardHistory.entries.find(item => item.id === id);
+      if (!entry || !clipboardHistory.enabled) return;
+      guideTool.clearClipboard();
+      if (entry.noise) {
+        if (!noiseEditor.active) openNoisePanel();
+        noiseEditor.clipboard = clipboardHistory.useNoise(id);
+        activatePane(noiseEditor.area() ? 'noise-properties' : 'noise');
+        noiseEditor.render();
+      } else {
+        if (noiseEditor.active) noiseEditor.close();
+        clipboardHistory.use(session, id);
+      }
+      invalidate();
+    },
   });
 }
 function toggleClipboardPanel() {
   if (!clipboardHistory.enabled) return;
-  activatePane(activePaneName === 'clipboard' ? 'chart' : 'clipboard'); renderClipboardPanel();
+  activatePane(activePaneName === 'clipboard' ? (noiseEditor.active ? 'noise' : 'chart') : 'clipboard'); renderClipboardPanel();
 }
 listen('#clipboard-history', toggleClipboardPanel);
 listen('#clear-clipboard-history', () => clipboardHistory.clearUnpinned());
@@ -1967,6 +2016,29 @@ function locateDiagnosticIssue(issue) {
   if (geometry) diagnosticHighlight.show(issue, geometry);
   invalidate();
 }
+let chartFind = null;
+async function openChartFind() {
+  if (atHome || !hasDocument || dialogOpen()) return;
+  if (chartFind) { chartFind.focus(); return; }
+  const source = session;
+  const { showChartFind } = await import('./chart-find.mjs');
+  if (source !== session || atHome || dialogOpen() || chartFind) return;
+  chartFind = showChartFind({
+    session, timeline, noise: noiseEditor, globalEvents, guide: guideTool, invalidate,
+    duration: () => audio.duration, strips: timelineStrips,
+    openNoise: openNoisePanel, openGlobal: openGlobalEvents,
+    exitPreview: () => { if (preview.visible) togglePreview(false,true); directPlacement.close(); },
+    seek: (beat,factor) => playback.seek(tempo.seconds(beat,factor) + offsetSeconds()),
+    seekSeconds: time => playback.seek(Number(time) + offsetSeconds()),
+    activate: name => { activatePane(name); renderSession(); },
+    range: () => largeChartWorkspace.range(), current: () => session === source && Boolean(chartFind),
+    closed: () => { chartFind = null; },
+  });
+}
+const findButton = document.createElement('button');
+findButton.type = 'button'; findButton.id = 'chart-find-tool'; findButton.textContent = t('find.title');
+findButton.onclick = () => openChartFind().catch(reportError);
+element('#diagnose').before(findButton);
 listen('#diagnose', () => { activatePane('diagnose'); renderDiagnostics(); });
 element('#diagnose-show-low').addEventListener('change', renderDiagnostics);
 element('#diagnose-close').addEventListener('click', () => activatePane('chart'));
@@ -2088,7 +2160,22 @@ window.addEventListener('blur', () => {
 window.addEventListener('keydown', async event => {
   if (mods?.runtime.locks.size) return;
   const target = event.target;
+  if (chartFind && !dialogOpen() && !event.isComposing) {
+    if (event.key === 'Escape' || event.key === 'F3' || shortcutMatches(event, preferences.hotkeys.ChartFind)) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (event.key === 'Escape') { if (!chartFind.cancelDrag()) chartFind.close(); }
+      else if (event.key === 'F3') chartFind.navigate(event.shiftKey ? -1 : 1);
+      else chartFind.focus();
+      return;
+    }
+    if (chartFind.root.contains(target) && target.tagName !== 'BUTTON') return;
+  }
   if (atHome || !hasDocument || dialogOpen() || usesNativeTextShortcut(event)) return;
+  if (shortcutMatches(event, preferences.hotkeys.ChartFind ?? DEFAULT_HOTKEYS.ChartFind)) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (!event.repeat) openChartFind().catch(reportError);
+    return;
+  }
   if (batchControls.active) { event.preventDefault(); return; }
   const area = spatialTool.enabled && spatialTool.panel.interactive || globalEvents.active ? 'events' : timeline.hoverArea ?? session.focus;
   const hasMultiSelection = session.multiLineActive && ([...(session.multiLineSelection?.values() ?? [])].some(values => values.size) || [...(session.multiEventSelection?.values() ?? [])].some(values => values.size));
@@ -2116,15 +2203,19 @@ window.addEventListener('keydown', async event => {
   if (noiseFitPanel.action(action)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   if (noiseTrackingPanel.action(action)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   if (noteTrackingPanel.action(action)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+  if (pasteGesture.pending && action !== 'Paste') pasteGesture.cancel();
+  if (action === 'Paste' && clipboardHistory.enabled && !noiseEditor.sampleMode && (!preview.visible || directPlacement.active)
+    && shortcutMatches(event, preferences.hotkeys.ClipboardHistory ?? DEFAULT_HOTKEYS.ClipboardHistory)) {
+    releaseShortcutFocus(target);
+    pasteGesture.down(event, { session, chart: session.chart, layer: timeline.layer, noise: noiseEditor.active,
+      ...(noiseEditor.active ? { cursor: { ...noiseEditor.cursor }, target: noiseEditor.selected, clipboard: noiseEditor.clipboard } : { beat: clipboardBeat(timeline) }) });
+    return;
+  }
   if (noiseEditor.active && (!preview.visible || noiseEditor.sampleMode)) {
     try { if (noiseEditor.action(action, event)) { event.preventDefault(); event.stopImmediatePropagation(); return; } }
     catch (error) { event.preventDefault(); reportError(error); return; }
   }
     if (action || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) releaseShortcutFocus(target);
-  if (pasteGesture.pending && action !== 'Paste') pasteGesture.cancel();
-    if (action === 'Paste' && clipboardHistory.enabled && (!preview.visible || directPlacement.active) && shortcutMatches(event, preferences.hotkeys.ClipboardHistory ?? DEFAULT_HOTKEYS.ClipboardHistory)) {
-    pasteGesture.down(event, { session, chart: session.chart, lineIndex: session.lineIndex, targetLineIndex: clipboardTargetLine(), layer: timeline.layer, beat: clipboardBeat(timeline) }); return;
-  }
   let handled = true;
   try {
     if (event.repeat && ['NumberMirror', 'NumberFill', 'Pause', 'AddHold', 'AddEvent', 'AddTap', 'StartView', 'EndView', 'JumpView', 'ReplayView', 'StartView_HOLD', 'JumpView_HOLD', 'ToggleMultiLine', 'SwitchMultiLineMode', 'SwitchLock', 'StickNext', 'TimeAttach'].includes(action)) { event.preventDefault(); return; }
@@ -2269,7 +2360,7 @@ function frame(timestamp, recording = false) {
     // Marching dashes and a short snap pulse need only the editor canvas;
     // do not resample shaders, preview scenes or audio analysis for this.
     if (directPlacement.active) directPlacement.draw();
-    else { timeline.draw(currentBeat()); multiEdit.drawTimeline(); selectionOverlay.draw(); }
+    else { timeline.draw(currentBeat()); timeline.findHighlights?.events(); multiEdit.drawTimeline(); selectionOverlay.draw(); }
   }
   if (paintFrame && needsSceneFrame) {
     frameSampleCount++;
@@ -2281,14 +2372,15 @@ function frame(timestamp, recording = false) {
     if (audioAnalysis.pitchView?.active) audioAnalysis.pitchView.draw(offsetSeconds());
     if (!preview.visible && !noiseEditor.active && !globalEvents.active && !noiseFitPanel.active && !noiseTrackingPanel.previewing && !noteTrackingPanel.previewing) {
       timeline.draw(beat);
+      timeline.findHighlights?.events();
       multiEdit.drawTimeline();
       selectionOverlay.draw();
       drawTimelineStrips();
       updateLayerButtons();
       audioAnalysis.draw(offsetSeconds());
     }
-    if (noiseEditor.active) noiseEditor.draw();
-    if (globalEvents.active) globalEvents.draw(beat);
+    if (noiseEditor.active) { noiseEditor.draw(); timeline.findHighlights?.areas(); }
+    if (globalEvents.active) { globalEvents.draw(beat); timeline.findHighlights?.events(); }
     preview.duration = realtimePreview.duration = audio.duration;
     preview.selectedNoiseArea = realtimePreview.selectedNoiseArea = noiseEditor.active ? noiseEditor.selected : -1;
     if (directPlacement.active) directPlacement.layout();
@@ -2377,7 +2469,7 @@ setHome(true);
 requestAnimationFrame(frame);
 
 function applyPreferences(next) {
-  next = { ...next, hotkeys: { ...DEFAULT_HOTKEYS, ...next.hotkeys } };
+  next = { ...next, hotkeys: editorHotkeys(next.hotkeys) };
   preferences = next;
   audio.setVolume(editorPreferences.volume ?? next.settings.volume);
   element('#volume').value = audio.volume;
@@ -2404,6 +2496,7 @@ function applyPreferences(next) {
   realtimePreview.opacity = Number(element('#realtime-alpha').value);
   audioAnalysis.enabled = editorPreferences.analysisEnabled ?? false;
   audioAnalysis.mode = editorPreferences.analysisMode === 'spectrum' ? 'spectrum' : 'waveform';
+  audioAnalysis.hop = Math.round(editorPreferences.analysisHop ?? 512);
   audioAnalysis.alpha = Number.isFinite(Number(editorPreferences.analysisAlpha)) ? Number(editorPreferences.analysisAlpha) : 0.2;
   audioAnalysis.width = Number.isFinite(Number(editorPreferences.analysisWidth)) ? Number(editorPreferences.analysisWidth) : 0.62;
   hitSounds.enabled = editorPreferences.hitEnabled ?? true; element('#hit-enabled').checked = hitSounds.enabled;

@@ -209,13 +209,17 @@ export class NoiseAreaEditor {
     }
     if (!entries.length) return;
     this.clipboard = { entries, start: Math.min(...entries.map(entry => beatValue(entry.value[entry.type === 'area' ? 'appearTime' : 'startTime']))) };
+    this.rememberClipboard?.(this.clipboard);
     if (cut) this.remove();
     this.notify(cut ? t('noise-area.sff296eb') : t('noise-area.se204bc7'), 'success'); this.invalidate();
   }
-  pastedAreas(at, keepTime = false, mirror = false) {
+  paste(cursor = this.cursor, keepTime = false, mirror = false) {
+    if (this.clipboard) this.commitAreas(t('noise-area.see88999'), this.pastedAreas(cursor?.beat ?? this.context.timeline.origin, keepTime, mirror, cursor));
+  }
+  pastedAreas(at, keepTime = false, mirror = false, cursor = this.cursor) {
     const areas = [...this.areas()]; const delta = keepTime ? 0 : at - this.clipboard.start;
     const firstArea = this.clipboard.entries.find(entry => entry.type === 'area');
-    const deltaX = firstArea && this.cursor?.side === 'areas' ? this.editorX(this.cursor.x) - firstArea.value.editorPositionX : 0;
+    const deltaX = firstArea && cursor?.side === 'areas' ? this.editorX(cursor.x) - firstArea.value.editorPositionX : 0;
     for (const entry of this.clipboard.entries) {
       if (entry.type === 'area') {
         const sourceLayer = noiseLayerId(entry.value); const layers = noiseLayers(this.chart);
@@ -235,14 +239,12 @@ export class NoiseAreaEditor {
     if (this.pending && /^[0-9]$/.test(input?.key ?? '') && !input.ctrlKey && !input.altKey) { this.place(false, Number(input.key) || 10); return true; }
     if (action === 'Esc') {
       if (this.sampleMode) this.endSample(false);
-      else { this.cancelGesture(); this.selection.clear(); this.event = null; this.pending = null; this.clipboard = null; this.activate('noise'); this.render(); }
+      else { this.cancelGesture(); this.selection.clear(); this.event = null; this.pending = null; this.clipboard = null; this.clearClipboard?.(); this.activate('noise'); this.render(); }
     } else if (this.sampleMode) return ['Copy', 'Shear', 'Paste', 'Delete', 'QuickDelete', 'AddTap', 'AddEvent'].includes(action);
     else if (action === 'Copy' || action === 'Shear') this.copy(action === 'Shear');
     else if (['Delete', 'QuickDelete'].includes(action)) this.remove();
     else if (['Paste', 'KeepTimePaste', 'PasteMirror', 'KeepTimePasteMirror'].includes(action)) {
-      if (this.clipboard) {
-        try { this.commitAreas(t('noise-area.see88999'), this.pastedAreas(this.cursor?.beat ?? this.context.timeline.origin, action.startsWith('KeepTime'), action.endsWith('Mirror'))); } catch (error) { this.report(error); }
-      }
+      try { this.paste(this.cursor, action.startsWith('KeepTime'), action.endsWith('Mirror')); } catch (error) { this.report(error); }
     } else if (action === 'SelectAll') {
       this.selection = new Set(this.cursor?.side === 'events' && this.area() ? NOISE_TRACKS.flatMap(([type]) => (this.area()[type] ?? []).map((entry, index) => type + ':' + index)) : this.areas().map((area,index) => 'area:' + index)); this.render();
     } else if (['AddTap', 'AddHold', 'AddEvent'].includes(action)) this.place(action === 'AddTap');

@@ -221,6 +221,98 @@ export class LargeChartDocument extends LargeChartStore {
     }
     return { start, end, entries: [...groups.values()].sort((a,b)=>a.time-b.time) };
   }
+  async findChart(request, replace = false, signal) {
+    const { query, offset, revision, selectionBefore, only, replacement, label } = request;
+    this.checkRevision(revision);
+    const { scanChart } = await import('../src/application/chart-search.mjs');
+    const checkpoint = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      signal?.throwIfAborted();
+      await this.diskBudget();
+    };
+    const unchanged = new Error();
+    const selectionToken = !replace && request.selectNotes ? randomUUID() : null;
+    const selectedLines = new Set();
+    const scan = async () => {
+      signal?.throwIfAborted();
+      const insert = selectionToken && this.db.prepare('INSERT INTO selected_notes(selection,id,n) VALUES(?,?,?)');
+      const { page, chart, forTrack, changedGuides } = await scanChart(this.chart, query, {
+        offset, skipNotes: true, overview: request.overview, checkpoint, signal, only, replacement: replace ? replacement : undefined,
+      });
+      if (chart !== this.chart) await this.updateHeader(chart);
+      const selected = query.selection;
+      if (selected?.token) this.selections.get(selected.token);
+      const quantities = new Map(selected?.notes ?? []);
+      const visitors = chart.judgeLineList.map((_, line) => forTrack({ family: 'notes', line }));
+      if (changedGuides.length || visitors.some(Boolean) && (!selected || selected.token || quantities.size)) {
+        const join = selected?.token ? 'JOIN selected_notes s ON s.id=n.id AND s.selection=?' : '';
+        const select = selected?.token ? 'n.*, s.n AS quantity' : 'n.*';
+        const rows = this.db.prepare(`SELECT ${select} FROM notes n ${join} WHERE n.id>? AND n.id<=? AND n.n>0 ORDER BY n.id LIMIT 512`);
+        const limit = this.db.prepare('SELECT MAX(id) AS id FROM notes').get().id;
+        const prefix = selected?.token ? [selected.token] : [];
+        let cursor = 0;
+        for (;;) {
+          const chunk = rows.all(...prefix,cursor,limit);
+          if (!chunk.length) break;
+          for (const row of chunk) {
+            cursor = row.id;
+            const quantity = selected ? row.quantity ?? quantities.get(row.id)
+              : replace && only != null && Number.isSafeInteger(request.quantity) ? Math.min(row.n,request.quantity) : row.n;
+            const visit = visitors[row.l];
+            if ((!visit || !quantity) && !changedGuides.length) continue;
+            const note = largeRowNote(row,false);
+            const matched = page.total;
+            let next = visit && quantity ? visit(note, row.id, quantity) : note;
+            if (insert && page.total !== matched) {
+              if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > row.n) throw Error('Invalid selection');
+              insert.run(selectionToken, row.id, quantity);
+              selectedLines.add(row.l);
+            }
+            for (const [before, after] of changedGuides) {
+              const followed = followGuideNote(note, before, after);
+              if (followed !== note) { next = followed; break; }
+            }
+            if (next === note) continue;
+            const take = changedGuides.length ? row.n : quantity;
+            if (!Number.isSafeInteger(take) || take < 1 || take > row.n) throw Error('Invalid selection');
+            this.remember(row.id);
+            if (take < row.n) {
+              const remainder = this.noteRow(note,row.l,{ count: row.n - take, order: row.o });
+              this.remember(remainder.id); this.write(remainder);
+            }
+            this.write(this.noteRow(next,row.l,{ id: row.id, count: take, order: row.o }));
+          }
+          if (replace) this.flushTimes();
+          await checkpoint();
+        }
+      }
+      signal?.throwIfAborted();
+      if (replace) {
+        if (!page.changed) throw unchanged;
+        const state = JSON.stringify(selectionBefore ?? null);
+        this.db.prepare('INSERT INTO edit_selections VALUES(?,?,?)').run(this.operation,state,state);
+      }
+      return page;
+    };
+    if (selectionToken) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        await scan();
+        const selection = selectedLines.size ? this.selections.summarize(selectionToken) : null;
+        await checkpoint();
+        this.db.exec('COMMIT');
+        return { selection, lines: [...selectedLines] };
+      } catch (error) {
+        this.db.exec('ROLLBACK'); throw error;
+      }
+    }
+    if (!replace) return scan();
+    try { return await this.transactionEdit(label,scan,revision); }
+    catch (error) {
+      if (error === unchanged) return { ...this.describe(), result: { changed: 0 } };
+      throw error;
+    }
+  }
   async editGuideLine({ revision, id, next, label, selectionBefore }) {
     this.checkRevision(revision);
     const before = this.chart[GUIDE_LINES_KEY]?.find(guide => guide.id === id);

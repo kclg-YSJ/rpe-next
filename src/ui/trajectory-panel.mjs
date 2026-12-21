@@ -47,6 +47,20 @@ function readFields(host, base) {
   }
   return result;
 }
+const trajectoryColors = Array.from({ length: 256 }, (_, index) => `rgb(${index},${255 - index},0)`);
+export function strokeTrajectory(context, points, map) {
+  if (points.length < 2) return;
+  context.lineWidth = 2;
+  context.lineCap = 'round';
+  let previous = map(points[0]);
+  for (let index = 1; index < points.length; index++) {
+    const current = map(points[index]);
+    context.strokeStyle = trajectoryColors[Math.round(255 * index / (points.length - 1))];
+    context.beginPath(); context.moveTo(...previous); context.lineTo(...current); context.stroke();
+    previous = current;
+  }
+}
+
 function drawPath(canvas, points, progress = 0) {
   const context = editorSkinContext(canvas.getContext('2d')); const width = canvas.width; const height = canvas.height;
   context.clearRect(0, 0, width, height); context.fillStyle = '#242424'; context.fillRect(0, 0, width, height);
@@ -55,8 +69,7 @@ function drawPath(canvas, points, progress = 0) {
   const left = Math.min(...xs); const right = Math.max(...xs); const bottom = Math.min(...ys); const top = Math.max(...ys);
   const scale = Math.min((width - 24) / Math.max(1, right - left), (height - 24) / Math.max(1, top - bottom));
   const map = point => [width / 2 + (point.x - (left + right) / 2) * scale, height / 2 - (point.y - (top + bottom) / 2) * scale];
-  context.lineWidth = 2; context.strokeStyle = '#edd38c'; context.beginPath();
-  points.forEach((point, index) => index ? context.lineTo(...map(point)) : context.moveTo(...map(point))); context.stroke();
+  strokeTrajectory(context, points, map);
   context.fillStyle = '#76efaf'; context.beginPath(); context.arc(...map(points[Math.min(points.length - 1, Math.floor(progress * (points.length - 1)))]), 4, 0, Math.PI * 2); context.fill();
 }
 
@@ -328,9 +341,9 @@ export class TrajectoryPanel {
         this.displayWorldPoints = this.worldPoints.map((point, index) => this.scene.sampler(this.beginSeconds + (this.endSeconds - this.beginSeconds) * index / (this.worldPoints.length - 1), previewPositionScale(ratio))(this.lineIndex));
       }
       context.save(); context.beginPath(); context.rect(viewport.left, viewport.top, viewport.width, viewport.height); context.clip();
-      context.strokeStyle = '#62e6ba'; context.lineWidth = 2; context.globalAlpha = 0.8; context.beginPath();
+      context.globalAlpha = 0.8;
       const screen = point => [width / 2 + point.x * scale, height / 2 - point.y * scale];
-      this.displayWorldPoints.forEach((point, index) => index ? context.lineTo(...screen(point)) : context.moveTo(...screen(point))); context.stroke();
+      strokeTrajectory(context, this.displayWorldPoints, screen);
       const marker = this.displayWorldPoints[Math.min(this.displayWorldPoints.length - 1, Math.floor(progress * (this.displayWorldPoints.length - 1)))];
       context.fillStyle = '#9cffcc'; context.beginPath(); context.arc(...screen(marker), 6, 0, Math.PI * 2); context.fill();
       context.font = '13px RPE, sans-serif'; context.fillText(t('trajectory-panel.s4c18e91') + this.lineIndex, 18 + viewport.left, 24 + viewport.top); context.restore();

@@ -49,10 +49,43 @@ export class AudioTransport {
     return this.context;
   }
 
-  async load(bytes, name = 'music.mp3') {
+  async load(bytes, name = 'music.mp3', onDuration) {
     const revision = ++this.loadRevision;
     this.pause();
     this.resetPlaybackBuffer({ clearCache: true });
+    const pending = this.loading = { revision };
+    try {
+      return await this.decodeTrack(bytes, name, pending, onDuration);
+    } finally {
+      if (this.loading === pending) this.loading = null;
+    }
+  }
+
+  publishDuration(pending, duration, onDuration) {
+    if (this.loading !== pending || !(duration > 0) || !Number.isFinite(duration)) return;
+    pending.duration = duration;
+    if (pending.fraction !== undefined && !this.playing) this.position = pending.fraction * duration;
+    onDuration?.(duration);
+  }
+
+  installTrack(buffer, media = null, url = null) {
+    const position = this.time;
+    this.stopSource();
+    this.releaseMedia();
+    this.buffer = buffer;
+    this.media = media;
+    this.mediaUrl = url;
+    if (media) {
+      this.mediaSource = this.ensureContext().createMediaElementSource(media); this.mediaSource.connect(this.gain);
+      media.playbackRate = this.rate; media.preservesPitch = this.preservePitch;
+    }
+    this.position = Math.min(position, this.duration);
+    if (this.playing) this.seek(this.position);
+    else if (this.usesMedia && this.position > 0) media.currentTime = this.position;
+  }
+
+  async decodeTrack(bytes, name, pending, onDuration) {
+    const { revision } = pending;
     const context = this.ensureContext();
     let decoded;
     if (typeof Audio !== 'undefined') {
@@ -60,6 +93,8 @@ export class AudioTransport {
       let url = URL.createObjectURL(new Blob([bytes], { type: mediaType(name) }));
       try {
         await loadMediaSource(media, url, name);
+        if (revision !== this.loadRevision) { media.removeAttribute('src'); media.load(); URL.revokeObjectURL(url); return false; }
+        if (!this.media && !this.buffer) this.publishDuration(pending, media.duration, onDuration);
         if (typeof context.decodeAudioData === 'function') {
           try { decoded = await context.decodeAudioData(bytes.slice(0)); } catch { decoded = null; }
         }
@@ -77,16 +112,15 @@ export class AudioTransport {
           }
         }
         if (revision !== this.loadRevision) { media.removeAttribute('src'); media.load(); URL.revokeObjectURL(url); return false; }
-        this.releaseMedia(); this.media = media; this.mediaUrl = url;
-        this.mediaSource = context.createMediaElementSource(media); this.mediaSource.connect(this.gain);
-        media.playbackRate = this.rate; media.preservesPitch = this.preservePitch;
-        this.buffer = decoded ?? null; this.position = 0; return true;
+        if (!pending.duration) this.publishDuration(pending, decoded?.duration ?? media.duration, onDuration);
+        this.installTrack(decoded ?? null, media, url);
+        return true;
       } catch (error) { media.removeAttribute('src'); media.load(); URL.revokeObjectURL(url); if (revision === this.loadRevision) throw error; return false; }
     }
     decoded = await context.decodeAudioData(bytes.slice(0));
     if (revision !== this.loadRevision) return false;
-    this.buffer = decoded;
-    this.position = 0;
+    this.publishDuration(pending, decoded.duration, onDuration);
+    this.installTrack(decoded);
     return true;
   }
 
@@ -98,12 +132,10 @@ export class AudioTransport {
     try {
       await loadMediaSource(media, url, '超大谱音乐');
       if (revision !== this.loadRevision) { media.removeAttribute('src'); media.load(); return; }
-      this.media = media; this.mediaUrl = url;
-      this.mediaSource = this.ensureContext().createMediaElementSource(media); this.mediaSource.connect(this.gain);
-      media.playbackRate = this.rate; media.preservesPitch = this.preservePitch;
+      this.installTrack(null, media, url);
     } catch (error) { media.removeAttribute('src'); media.load(); throw error; }
   }
-  clear() { this.loadRevision++; this.pause(); this.resetPlaybackBuffer({ clearCache: true }); this.releaseMedia(); this.buffer = null; this.position = 0; this.streamDuration = null; }
+  clear() { this.loadRevision++; this.loading = null; this.pause(); this.resetPlaybackBuffer({ clearCache: true }); this.releaseMedia(); this.buffer = null; this.position = 0; this.streamDuration = null; }
   get playbackBuffer() { return this.playbackOverride?.buffer ?? this.buffer; }
   get playbackMedia() { return this.playbackOverride ? this.playbackOverride.media : this.media; }
   disposePlaybackOverride(override) { if (!override) return; override.media?.pause(); override.media?.removeAttribute('src'); override.media?.load(); override.source?.disconnect(); if (override.url) URL.revokeObjectURL(override.url); }
@@ -137,7 +169,7 @@ export class AudioTransport {
       this.applyPlaybackOverride(override);
     } catch (error) { this.disposePlaybackOverride(override); throw error; }
   }
-  get duration() { return this.buffer?.duration || this.media?.duration || this.streamDuration || 600; }
+  get duration() { return this.buffer?.duration || this.media?.duration || this.loading?.duration || this.streamDuration || 600; }
   get usesMedia() { return Boolean(this.playbackMedia && (!this.playbackBuffer || this.preservePitch && this.rate !== 1)); }
   get clockReady() {
     const media = this.playbackMedia;
@@ -226,8 +258,9 @@ export class AudioTransport {
     if (this.source) { this.source.stop(); this.source.disconnect(); this.source = null; }
   }
 
-  seek(seconds) {
+  seek(seconds, fraction) {
     if (!Number.isFinite(seconds)) throw new Error(t('audio.s8ad1694'));
+    if (this.loading) this.loading.fraction = !this.loading.duration && !this.media && !this.buffer ? fraction : undefined;
     this.playRevision++;
     this.stopSource();
     this.position = Math.min(seconds, this.duration);

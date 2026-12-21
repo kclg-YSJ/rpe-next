@@ -113,7 +113,13 @@ export class NoiseAreaRuntime {
     const phase = next?.readyFlash > 0 ? Math.max(0, Math.min(1, (seconds - next.start + next.readyFlash) / next.readyFlash)) : 0;
     const activationMix = state === 'active' ? 1 : state === 'ready' ? (1 + Math.cos(phase * Math.PI * 6)) / 2 : 0;
     const alpha = NOISE_AREA_COLORS.appearance[3] + (NOISE_AREA_COLORS.active[3] - NOISE_AREA_COLORS.appearance[3]) * activationMix;
-    const values = Object.fromEntries(NOISE_TRACKS.slice(1).map(([type]) => [type, overrides[type] ?? this.track(type, seconds, type.startsWith('scale') ? 1 : type === 'moveXEvents' ? this.center.x : type === 'moveYEvents' ? this.center.y : 0)]));
+    const values = {
+      moveXEvents: overrides.moveXEvents ?? this.track('moveXEvents', seconds, this.center.x),
+      moveYEvents: overrides.moveYEvents ?? this.track('moveYEvents', seconds, this.center.y),
+      rotateEvents: overrides.rotateEvents ?? this.track('rotateEvents', seconds, 0),
+      scaleXEvents: overrides.scaleXEvents ?? this.track('scaleXEvents', seconds, 1),
+      scaleYEvents: overrides.scaleYEvents ?? this.track('scaleYEvents', seconds, 1),
+    };
     const move = { x: values.moveXEvents.value - this.center.x, y: values.moveYEvents.value - this.center.y };
     const rotation = values.rotateEvents.value * Math.PI / 180;
     const scaleX = values.scaleXEvents.value; const scaleY = values.scaleYEvents.value;

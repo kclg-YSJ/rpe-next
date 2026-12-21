@@ -83,8 +83,31 @@ export const readDraft = async id => {
 export const deleteDraft = async id => { if (nativeStorage) { await nativeReady(); return nativeStorage.call('remove', 'drafts', id); } return transaction(['drafts', 'summaries'], 'readwrite', operation => {
   operation.objectStore('summaries').delete(id); return operation.objectStore('drafts').delete(id);
 }); };
+export function recoveryGroups(drafts) {
+  const groups = new Map();
+  for (const draft of drafts) {
+    const key = draft.projectId || draft;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(draft);
+  }
+  return [...groups.values()].map(group => group.sort((left, right) => right.updated - left.updated))
+    .sort((left, right) => right[0].updated - left[0].updated);
+}
+
+export async function keepLatestDraft(group) {
+  const projectId = group[0]?.projectId;
+  if (!projectId || group.length < 2) return;
+  const confirmed = new Set(group.slice(1).filter(draft => draft.projectId === projectId).map(draft => draft.id));
+  const current = await listDrafts(projectId);
+  if (current[0]?.id !== group[0].id) return;
+  await deleteDraftList(current.slice(1).filter(draft => confirmed.has(draft.id)));
+}
+
 export async function deleteProjectDrafts(projectId) {
-  const drafts = await listDrafts(projectId);
+  return deleteDraftList(await listDrafts(projectId));
+}
+
+async function deleteDraftList(drafts) {
   if (!drafts.length) return;
   if (nativeStorage) { for (const draft of drafts) await deleteDraft(draft.id); return; }
   return transaction(['drafts', 'summaries'], 'readwrite', operation => {

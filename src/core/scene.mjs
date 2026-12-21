@@ -9,10 +9,12 @@ export class ControlCurve {
   constructor(points, property) {
     this.property = property;
     this.points = [...(points ?? [])].sort((left, right) => left.x - right.x);
+    if (this.points.length > 1 && this.points.every(point => point[property] === this.points[0][property])) this.constant = this.points[0][property];
   }
 
   value(distance) {
     if (this.points.length <= 1) return this.property === 'skew' ? 0 : 1;
+    if (this.constant !== undefined) return this.constant;
     const index = upperBound(this.points, distance, point => point.x);
     if (index === 0) return this.points[0][this.property];
     if (index >= this.points.length) return this.points.at(-1)[this.property];
@@ -33,6 +35,8 @@ export class LineRuntime {
         return new EventTrack([...(layer?.[type] ?? []), ...virtual], tempo, factor);
       })]));
     this.speeds = (line.eventLayers ?? []).map(layer => new SpeedIntegral(layer?.speedEvents, tempo, factor));
+    this.activeTracks = Object.fromEntries(Object.entries(this.tracks).map(([type, tracks]) => [type, tracks.filter(track => track.events.length)]));
+    this.activeSpeeds = this.speeds.filter(track => track.events.length);
     const defaultColor = line.attachUI || line.extended?.textEvents?.length || line.Texture && line.Texture !== 'line.png' ? [255, 255, 255] : [241, 216, 148];
     const defaults = { scaleXEvents: 1, scaleYEvents: 1, colorEvents: defaultColor, textEvents: '', inclineEvents: 0 };
     this.extended = Object.fromEntries(Object.entries(defaults).map(([type, fallback]) => [type, new EventTrack(line.extended?.[type], tempo, factor, fallback)]));
@@ -48,13 +52,21 @@ export class LineRuntime {
     this.hasYControl = line.yControl?.length > 1 && line.yControl.some(point => point.y !== 1);
   }
 
-  floor(seconds) { return this.speeds.reduce((sum, speed) => sum + speed.distance(seconds), 0); }
+  floor(seconds) {
+    let total = 0;
+    for (const speed of this.activeSpeeds ?? this.speeds) total += speed.distance(seconds);
+    return total;
+  }
   noteEntry(note, index, tempo) {
     const factor = this.line.bpmfactor ?? 1, start = tempo.seconds(note.startTime, factor), end = tempo.seconds(note.endTime, factor);
     const startFloor = this.floor(start), endFloor = this.floor(end), offset = note.yOffset ?? 0;
     return { note, index, start, end, startFloor, endFloor, floor: startFloor + offset, tail: endFloor + offset };
   }
-  value(type, seconds) { return this.tracks[type].reduce((sum, track) => sum + Number(track.value(seconds)), 0); }
+  value(type, seconds) {
+    let total = 0;
+    for (const track of (this.activeTracks ?? this.tracks)[type]) total += Number(track.value(seconds));
+    return total;
+  }
 
   state(seconds) {
     return { x: this.value('moveXEvents', seconds), y: this.value('moveYEvents', seconds),
@@ -65,14 +77,20 @@ export class LineRuntime {
   }
 
   visibleNotes(seconds, state, radius = 1600) {
-    if (state.alpha < 0) return [];
+    if (!this.notes.length || state.alpha < 0) return [];
     const range = radius / this.minSpeed;
-    const entries = this.hasYControl ? this.notes : [...this.index.query(state.floor - range, state.floor + range).map(entry => entry.item), ...this.staticIndex.query(seconds, seconds).sort((a, b) => a.index - b.index).map(entry => entry.item)];
-    return entries.filter(entry => {
-      if (entry.end < seconds || entry.start - seconds > (entry.note.visibleTime ?? 999999)) return false;
-      if (this.line.isCover === 1 && (entry.note.speed ?? 1) !== 0 && (entry.note.type === 2 ? entry.tail : entry.floor) < state.floor) return false;
-      return true;
-    });
+    const matches = [];
+    const append = entry => {
+      if (entry.end < seconds || entry.start - seconds > (entry.note.visibleTime ?? 999999)) return;
+      if (this.line.isCover === 1 && (entry.note.speed ?? 1) !== 0 && (entry.note.type === 2 ? entry.tail : entry.floor) < state.floor) return;
+      matches.push(entry);
+    };
+    if (this.hasYControl) this.notes.forEach(append);
+    else {
+      for (const entry of this.index.query(state.floor - range, state.floor + range)) append(entry.item);
+      if (this.staticNotes.length) for (const entry of this.staticIndex.query(seconds, seconds).sort((left, right) => left.index - right.index)) append(entry.item);
+    }
+    return matches;
   }
 
   noteState(entry, state, seconds) {
@@ -112,12 +130,10 @@ export class SceneRuntime {
 
   sampler(seconds, positionScale = { x: 1, y: 1 }) {
     const states = [];
-    const done = new Set();
-    const resolving = new Set();
+    const status = [];
     const resolve = index => {
-      if (done.has(index)) return true;
-      if (resolving.has(index)) return false;
-      resolving.add(index);
+      if (status[index]) return status[index] === 2;
+      status[index] = 1;
       states[index] = this.lines[index].state(seconds);
       // Adapt local movement before resolving the parent's rotation. Callers that
       // analyse or export chart coordinates keep the unadapted default space.
@@ -126,7 +142,7 @@ export class SceneRuntime {
       const line = this.lines[index].line;
       const parent = line.father === null || line.father === undefined || line.father === '' ? -1 : (Number.isInteger(line.father) ? line.father : Number(line.father));
       if (Number.isInteger(parent) && parent >= 0 && parent < this.lines.length) {
-        if (!resolve(parent)) { resolving.delete(index); done.add(index); return false; }
+        if (!resolve(parent)) { status[index] = 2; return false; }
         const ancestor = states[parent];
         const local = states[index];
         const angle = -ancestor.rotation * Math.PI / 180;
@@ -135,8 +151,7 @@ export class SceneRuntime {
         local.y = ancestor.y + x * sine + y * cosine;
         local.rotation += line.rotateWithFather === undefined ? ((this.chart.META.RPEVersion ?? 0) >= 163 ? ancestor.rotation : 0) : (line.rotateWithFather ? ancestor.rotation : 0);
       }
-      resolving.delete(index);
-      done.add(index);
+      status[index] = 2;
       return true;
     };
     return index => { if (!this.lines[index]) return undefined; resolve(index); return states[index]; };

@@ -18,6 +18,7 @@ import { beatValue } from '../src/core/beat.mjs';
 import { insertEventAt, selectEvent, deleteEvents } from '../src/application/event-commands.mjs';
 import { createLine } from '../src/core/chart.mjs';
 import { commitGuideLine } from '../src/application/guide-line-commands.mjs';
+import { searchSession, captureFindSelection } from '../src/application/chart-search.mjs';
 import { projectGuideLine } from '../src/core/guide-lines.mjs';
 
 async function fixture(run) {
@@ -39,6 +40,7 @@ async function fixture(run) {
       if (method === 'page') result = document.page(value);
       else if (method === 'edit') result = await document.edit(value);
       else if (method === 'guideLineEdit') result = await document.editGuideLine(value);
+      else if (method === 'findChart' || method === 'replaceChartMatches') result = await document.findChart(value,method === 'replaceChartMatches');
       else if (method === 'travel') result = await document.travel(value);
       else if (method === 'save') result = await document.saveDatabase(join(root, 'saved.rpenlarge'), value.editTime);
       else if (method === 'selection') result = await document.selections.select(value);
@@ -53,6 +55,57 @@ async function fixture(run) {
     await run({ root, document, editor, session, errors, call });
   } finally { document.close(); await rm(root, { recursive: true, force: true }); }
 }
+
+test('匹配项多选跨越磁盘编辑页，使用原生完整选区，保留重数与撤销', () => fixture(async ({session,editor,document})=>{
+  const { selectMatches } = await import('../src/ui/chart-find-selection.mjs');
+  const timeline={layer:0,extended:false,cancelPlacement(){}};
+  const context={session,timeline,noise:{active:false},globalEvents:{active:false},guide:{clear(){}},activate(){},invalidate(){},exitPreview(){}};
+  const query={kind:'notes',field:'x',text:'*'};
+  const {marks}=await searchSession(session,query,{overview:6000});
+  const revision=document.revision;
+  assert.equal(await selectMatches(context,marks,query,false,new AbortController().signal),3);
+  assert.equal(editor.logicalSelection.total,3);
+  assert.equal(await selectMatches(context,marks,query,true,new AbortController().signal),4);
+  assert.equal(editor.logicalSelection.total,4);
+  assert.equal(document.revision,revision);
+  session.deleteSelection(); await editor.flush();
+  assert.equal(document.total,0);
+  session.travel('undo'); await editor.flush(); assert.equal(document.total,4);
+}));
+
+test('查找替换覆盖未加载音符、重合组局部编辑及撤销', () => fixture(async ({session,editor,document})=>{
+  const all = {kind:'notes',field:'x',text:'*'};
+  const page=await searchSession(session,all);
+  assert.equal(page.count,4); assert.equal(page.total,3);
+  const distant={...all,lines:[1],from:9999};
+  assert.equal((await searchSession(session,distant)).count,1);
+  const overview=await searchSession(session,distant,{overview:6000});
+  assert.equal(overview.marks.groups.size,0);
+  assert.ok(overview.marks.bands.get('1:notes').some(value=>value));
+  assert.equal(overview.marks.bands.has('0:notes'),false);
+  await searchSession(session,distant,{replacement:'912'});
+  assert.equal((await searchSession(session,{...distant,text:'912'})).count,1);
+  session.travel('undo'); await editor.flush();
+  assert.equal((await searchSession(session,{...distant,text:'912'})).count,0);
+  session.selection.add(session.line.notes.findIndex(note=>note.type===1));
+  await searchSession(session,{...all,selection:captureFindSelection(session)},{replacement:'777'});
+  assert.equal((await searchSession(session,{...all,text:'777'})).count,1);
+  assert.equal(document.total,4);
+  session.travel('undo'); await editor.flush();
+  assert.equal((await searchSession(session,all)).total,3);
+  const taps = { ...all,kind:'Tap' };
+  await searchSession(session,taps,{replacement:'88',only:0});
+  assert.equal((await searchSession(session,{...taps,text:'88'})).count,1);
+  assert.equal((await searchSession(session,taps)).count,2);
+  session.travel('undo'); await editor.flush();
+  const revision=document.revision;
+  await assert.rejects(document.findChart({revision,query:all,replacement:'=1/line',label:'invalid'},true));
+  assert.equal(document.revision,revision);
+  const cancel=new AbortController(); cancel.abort();
+  await assert.rejects(document.findChart({revision,query:all,replacement:'1',label:'cancel'},true,cancel.signal));
+  assert.equal(document.revision,revision);
+  assert.equal((await searchSession(session,all)).count,4);
+}));
 
 test('guide edits follow all disk notes and repetitions outside the loaded page in a single persisted transaction', () => fixture(async ({ session, editor, document, root, errors }) => {
   const x = document.page({ lines: [1], start: 9999, end: 10001 }).notes[0].note.positionX;

@@ -24,3 +24,21 @@ export function chartDisplayName(name) {
   const value = String(name ?? '').trim();
   return !value || value === DEFAULT_CHART_NAME ? t('doc.untitled') : value;
 }
+
+export function projectDisplayNames(projects) {
+  const reserved = new Set(projects.map(project => chartDisplayName(project.name)));
+  const names = new Map(), counts = new Map();
+  for (const project of [...projects].sort((left, right) =>
+    (left.imported ?? 0) - (right.imported ?? 0) || left.id.localeCompare(right.id))) {
+    const base = chartDisplayName(project.name);
+    let number = counts.get(base) ?? 0;
+    let label = base;
+    if (number) {
+      do { label = `${base} (${++number})`; } while (reserved.has(label));
+      reserved.add(label);
+    }
+    counts.set(base, number || 1);
+    names.set(project.id, label);
+  }
+  return names;
+}

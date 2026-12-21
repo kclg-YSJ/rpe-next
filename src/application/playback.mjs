@@ -18,9 +18,9 @@ export class EditorPlayback {
       else this.audio.pause();
     } finally { this.resumingData = false; }
   }
-  seek(seconds, pause = true) {
+  seek(seconds, pause = true, fraction) {
     if (pause) this.pause();
-    this.audio.seek(seconds);
+    this.audio.seek(seconds, fraction);
     this.sounds.stop(); this.onSeek();
   }
   async toggle(chart) {

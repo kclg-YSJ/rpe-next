@@ -299,7 +299,7 @@ export class GuideLineTool {
       if (this.timeline.noteView?.flow) this.timeline.clipNoteSide(context, path.side, width, height);
       const selected = path.guide.id === this.selected || path.guide.id === '__pending';
       if (selected) this.selectedVisible = true;
-      context.strokeStyle = '#ffffff'; context.globalAlpha = brightness * (path.ghost ? .3 : 1);
+      context.strokeStyle = !path.ghost && this.timeline.findHighlights?.guides.has(path.guide.id) ? '#be8bff' : '#ffffff'; context.globalAlpha = brightness * (path.ghost ? .3 : 1);
       context.setLineDash(selected ? [7, 5] : []); context.lineDashOffset = selected ? -now / 45 : 0;
       strokePath(context, path); context.setLineDash([]);
       if (flash && flash.id === path.guide.id && flash.lineIndex === path.lineIndex && (!this.timeline.noteView?.flow || flash.side === path.side)) {

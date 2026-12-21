@@ -76,9 +76,11 @@ export class NoisePreview {
     for (const entry of entries) entry.path = polygon(entry.points, width, height, scale);
     const ratio = options.pixelRatio ?? (globalThis.devicePixelRatio || 1);
     entries.sort((left, right) => rank[left.state] - rank[right.state] || left.index - right.index);
-    this.hitEntries = definitions.flatMap(layer => entries.filter(entry => noiseLayerId(entry.area) === layer.id));
+    const byLayer = new Map(definitions.map(layer => [layer.id, []]));
+    for (const entry of entries) byLayer.get(noiseLayerId(entry.area))?.push(entry);
+    this.hitEntries = definitions.flatMap(layer => byLayer.get(layer.id));
     for (const definition of definitions) {
-      const items = entries.filter(entry => noiseLayerId(entry.area) === definition.id);
+      const items = byLayer.get(definition.id);
       if (this.usesSkin(definition)) {
         const musicSeconds = seconds + Number(chart.META?.offset ?? 0) / 1000;
         if (this.gpu.render(target, definition, assets, items, musicSeconds, viewport, scale, width, height, skinBounds.get(definition.id)?.skin)) continue;

@@ -80,7 +80,12 @@ header { min-height: 48px; display: flex; align-items: center; gap: 14px; paddin
 .brand { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 19px; }
 .brand img { width: 30px; height: 30px; object-fit: contain; }
 .brand small { font-size: 10px; color: var(--accent); }
-#document-name { flex: 1; min-width: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+.project-heading { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 30px; overflow: hidden; }
+#document-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+#project-loading:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--rpen-accent-text, var(--accent)); }
+#project-loading::before { content: ""; width: 11px; height: 11px; flex: none; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: project-loading-turn .85s linear infinite; }
+@keyframes project-loading-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { #project-loading::before { animation: none; } }
 nav { display: flex; gap: 5px; }
 kbd { font: 10px sans-serif; opacity: .6; }
 button[data-icon]::before { content: ''; display: inline-block; width: 18px; height: 18px; vertical-align: middle; background-image: var(--icon); background-size: contain; background-repeat: no-repeat; background-position: center; margin-right: 6px; }
@@ -196,6 +201,67 @@ label { display: inline-flex; align-items: center; gap: 6px; color: #ddd; }
 .workspace { display: grid; grid-template-columns: minmax(0, 70.3%) minmax(0, 1fr); flex: 1; min-height: 0; }
 .panel { min-height: 0; }
 .editor { display: flex; flex-direction: column; min-width: 0; background: #303030; border-right: 2px solid #808080; position: relative; }
+
+#chart-find {
+  position: fixed; z-index: 110; width: min(386px, calc(100vw - 20px));
+  max-height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain; padding: 9px;
+  color: var(--rpen-text, #eaeaea); background: var(--rpen-elevated, #29292c);
+  border: 1px solid var(--rpen-border, #55545a); border-radius: var(--rpen-radius-panel, 7px);
+  box-shadow: 0 6px 24px #0006; font-size: 12px; cursor: default; user-select: none;
+}
+#chart-find :is(button,input,select) { margin: 0; min-width: 0; height: 29px; min-height: 0; padding: 3px 7px; font-size: 12px; line-height: 1.2; }
+#chart-find button { border: 1px solid transparent; background: transparent; box-shadow: none; white-space: nowrap; }
+#chart-find button:not(:disabled):hover { background: var(--rpen-hover,#464649); }
+#chart-find button:disabled { opacity: .4; }
+#chart-find button:is([aria-pressed=true],.filtered,.confirm) { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#chart-find :is(input,select) { width: 100%; color: inherit; background: var(--rpen-input,#202023); border: 1px solid var(--rpen-border,#464649); border-radius: 4px; }
+#chart-find input:focus, #chart-find select:focus { outline: none; border-color: var(--accent); }
+#chart-find .find-row, #chart-find .find-filters, #chart-find .find-options, #chart-find .find-bounds, #chart-find .find-flags { display: grid; gap: 4px; align-items: center; }
+#chart-find [hidden] { display: none !important; }
+#chart-find .find-row { grid-template-columns: 12px 20px minmax(0,1fr) 26px 26px 26px; }
+#chart-find .find-grip { width: 11px; height: 17px; background: radial-gradient(circle, currentColor 1.1px, transparent 1.3px) center / 5px 5px; color: var(--muted,#aaa); touch-action: none; }
+#chart-find .find-grip, #chart-find .find-info { cursor: grab; }
+#chart-find.dragging, #chart-find.dragging * { cursor: grabbing; }
+#chart-find .find-row > button { padding: 0; font-size: 16px; }
+#chart-find .find-query { position: relative; }
+#chart-find .find-query input { font-size: 13px; padding-right: 82px; }
+#chart-find .find-count { position: absolute; right: 6px; top: 0; line-height: 29px; color: var(--muted,#b6b6b6); font-size: 11px; pointer-events: none; font-variant-numeric: tabular-nums; }
+#chart-find .find-replace-row { grid-template-columns: minmax(0,1fr) auto auto; padding-left: 40px; margin-top: 5px; }
+#chart-find .find-replace-row button { font-size: 12px; padding-inline: 6px; color: var(--accent); }
+#chart-find .find-filters { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 31px 25px 27px; margin-top: 6px; }
+#chart-find .find-filters button { padding-inline: 2px; width: 100%; }
+#chart-find .find-help { font-weight: 600; border-radius: 50%; color: var(--accent); }
+#chart-find .find-tip { margin-top: 5px; font-size: 12px; color: #e5e3df; background: #1d1d20; border: 1px solid #635942; border-radius: 5px; padding: 9px; white-space: pre-line; line-height: 1.55; max-height: min(48vh,410px); overflow-y: auto; overscroll-behavior: contain; }
+#chart-find .find-variables { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 8px; padding-top: 6px; margin-top: 6px; border-top: 1px solid #ffffff24; font-size: 11px; }
+#chart-find .find-variables code { color: var(--accent); margin-right: 6px; }
+#chart-find .find-advanced { border-top: 1px solid var(--rpen-border,#48484b); margin-top: 7px; padding-top: 7px; display: grid; gap: 5px; }
+#chart-find .find-options { grid-template-columns: 1fr 1.6fr; }
+#chart-find .find-bound { display: grid; grid-template-columns: minmax(0,1fr); gap: 3px; margin: 0; min-width: 0; }
+#chart-find .find-caption { color: var(--muted,#bbb); padding-left: 3px; font-size: 11px; }
+#chart-find .find-accuracy { display: grid; grid-template-columns: minmax(0,1fr) 30px 32px; gap: 4px; align-items: center; }
+#chart-find .find-tolerance-label { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding-left: 4px; }
+#chart-find .find-tolerance { max-width: 82px; }
+#chart-find .find-tolerance-note { display: block; font-size: 11px; line-height: 1.4; color: var(--muted,#bcbac2); padding-left: 4px; }
+#chart-find .find-summary { display: flex; align-items: center; gap: 6px; padding-top: 4px; }
+#chart-find .find-selectMatches { height: 23px; padding: 0 5px; color: var(--accent); }
+#chart-find .find-selectMatches::after { content: ' ▾'; font-size: 10px; }
+#chart-find .find-select-menu { display: flex; gap: 4px; padding: 4px 0 2px; }
+#chart-find .find-select-menu button { flex: 1; color: var(--accent); border-color: var(--rpen-border,#555); }
+#chart-find .find-summary .find-info { flex: 1; min-width: 0; padding: 3px; }
+#chart-find .find-resultsToggle { width: 25px; height: 22px; padding: 0; font-size: 15px; color: var(--accent); }
+#chart-find .find-list { position: relative; overflow-y: auto; overscroll-behavior: contain; max-height: min(24vh,174px); padding: 3px 0; border-top: 1px solid var(--rpen-border,#48484b); }
+#chart-find .find-result { display: flex; align-items: center; width: 100%; gap: 9px; padding: 3px 6px; text-align: left; border-radius: 4px; color: inherit; font-size: 11px; }
+#chart-find .find-result[aria-current=true] { background: #ae82ff24; color: #e1ccff; }
+#chart-find .find-ordinal { color: #b698df; font-variant-numeric: tabular-nums; min-width: 2ch; }
+#chart-find .find-result-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chart-find .find-paging { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+#chart-find .find-paging button { font-size: 16px; height: 24px; width: 32px; padding: 0; }
+#chart-find .find-bounds { grid-template-columns: repeat(3,minmax(0,1fr)); }
+#chart-find .find-flags { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+#chart-find .find-info { display: block; color: var(--muted,#bbb); padding: 7px 3px 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 11px; }
+#chart-find .find-info.invalid { color: var(--rpen-error,#ff9893); }
+:root .find-object-match { outline: 2px solid #be8bff; outline-offset: -2px; }
+#line-select option.find-object-match { color: #d9c1ff; }
 .editor-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; padding: 6px 10px; flex: none; width: 100%; max-width: 100%; min-width: 0; background: #282828; min-height: 45px; overflow-x: auto; }
 .tools { display: flex; gap: 3px; }
 .tools button { padding: 5px 8px; min-width: 48px; }
@@ -903,7 +969,7 @@ html.value-dragging, html.value-dragging * { cursor: none !important; user-selec
 .project-card .project-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .storage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .storage-draft-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block: 8px; }
-.storage-draft-row > span { min-width: 0; overflow-wrap: anywhere; }
+.storage-draft-row > span, .storage-draft-row > strong { min-width: 0; overflow-wrap: anywhere; }
 .storage-draft-row > button { flex: none; }
 .project-card .project-open { width: 100%; padding: 10px; }
 .project-card .project-edit { background: none; border: 0; padding: 0; white-space: normal; text-align: left; }
@@ -1032,6 +1098,8 @@ html.value-dragging, html.value-dragging * { cursor: none !important; user-selec
 .inspector-tabs button { min-width: 0; }
 .action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .panel-title { gap: 8px; flex-wrap: wrap; }
+#clone-single-event { min-height: 0; padding: 1px 5px; font-size: 12px; line-height: 1.4; color: var(--muted); background: transparent; border-color: transparent; }
+#clone-single-event:hover, #clone-single-event:focus-visible { color: var(--accent); border-color: currentColor; }
 .field > :not(input[type=checkbox]) { min-width: 0; }
 .inspector .action-grid button, .inspector .curve-pick-actions button { white-space: normal; overflow-wrap: anywhere; }
 .inspector .asset-library-actions, .inspector .asset-detail-actions, .inspector .clipboard-panel-actions, .inspector .curve-preset-actions { flex-wrap: wrap; }
