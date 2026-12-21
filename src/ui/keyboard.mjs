@@ -17,6 +17,8 @@ export function isTypingText(target) {
 
 export function usesNativeTextShortcut(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return true;
+  if (event.target?.closest?.('.event-easing-popup')) return true;
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) && event.target?.closest?.('.event-easing-tabs')) return true;
   if (isTypingText(event.target)) return true;
   if (!isTextEntry(event.target)) return false;
   if (event.target?.closest?.('input')?.type !== 'number') return true;
