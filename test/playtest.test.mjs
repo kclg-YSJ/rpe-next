@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { realpath } from 'node:fs/promises';
+import { createChart, createLine, createNote, createEvent } from '../src/core/chart.mjs';
+import { TempoMap } from '../src/core/tempo.mjs';
+import { SceneRuntime } from '../src/core/scene.mjs';
+import { clipChart, timeLabel, parseTime, sampleRate, encodeMusic } from '../src/core/playtest-clip.mjs';
+import { PracticeJudge } from '../src/core/playtest-judge.mjs';
+import { makePlaytest } from '../src/application/playtest-package.mjs';
+import { PlaytestHost } from '../desktop/playtest.mjs';
+
+function scene(chart) {
+  const runtime=new SceneRuntime();
+  runtime.compile(chart,new TempoMap(chart.BPMList));
+  return runtime;
+}
+test('playtest preserves absolute time, inherited events, parent, speed and cross-boundary holds',()=>{
+  const chart=createChart();
+  chart.META.offset=200;
+  chart.BPMList.push({bpm:160,startTime:[8,0,1]});
+  const line=chart.judgeLineList[0];
+  line.eventLayers[0].moveXEvents=[createEvent(0,50,0,1),createEvent(50,90,1,2),{...createEvent(90,500,2,12),easingType:5},createEvent(500,540,16,20)];
+  line.eventLayers[0].speedEvents=[createEvent(10,20,0,4),createEvent(20,-2,4,11)];
+  line.eventLayers.push({moveXEvents:[createEvent(0,60,0,1)]});
+  line.extended={scaleXEvents:[createEvent(1,1.5,0,1)]};
+  line.notes=[createNote(1,1,5),createNote(2,2,4,10),createNote(2,7,6,15)];
+  const child=createLine();
+  child.father=0; child.bpmfactor=.5;
+  child.notes=[createNote(1,12,200)];
+  chart.judgeLineList.push(child);
+  const before=JSON.stringify(chart);
+  const {chart:result,count}=clipChart(chart,2.2,5.2);
+  assert.equal(count,2);
+  assert.equal(result.judgeLineList[0].notes.length,2);
+  assert.equal(result.judgeLineList[0].eventLayers[0].moveXEvents.length,1);
+  const original=scene(chart), clip=scene(result);
+  for (const seconds of [2,2.1,3,4,4.98]) assert.deepEqual(clip.sample(seconds),original.sample(seconds));
+  assert.equal(JSON.stringify(chart),before);
+});
+test('clip audio is stereo PCM limited to the specified samples',()=>{
+  const data=new Float32Array([0,0,.5,-1,0,0]);
+  const buffer={sampleRate, duration:6/sampleRate,numberOfChannels:1,getChannelData:()=>data};
+  const bytes=encodeMusic([{buffer,timestamp:0}],2/sampleRate,2);
+  assert.deepEqual([...new Int16Array(bytes.buffer)],[16384,16384,-32767,-32767]);
+  assert.equal(timeLabel(59.999),'01:00.00');
+  assert.equal(parseTime('1:30.25'),90.25);
+  assert.ok(Number.isNaN(parseTime('0:60')));
+});
+test('playtest snapshot excludes unused assets, full music and private project fields',async()=>{
+  const chart=createChart();
+  chart.META.background='cover.png'; chart.META.song='song.mp3';
+  chart.privateData='test';
+  chart.judgeLineList[0].notes=[{...createNote(1,1,0),hitsound:'song.mp3'}];
+  const assets=new Map(['cover.png','sub/song.mp3','other.json'].map(name=>[name,new Uint8Array([1])]));
+  const source={session:{chart},audio:{},assets,chartName:'sub/chart.json',preview:{}};
+  const bundle=await makePlaytest(source,0,3,new AbortController().signal,()=>{});
+  assert.deepEqual(bundle.files.map(file=>file.name),['assets/cover.png','chart.json']);
+  assert.ok(!new TextDecoder().decode(bundle.files[1].bytes).includes('privateData'));
+  source.session.largeDocument={};
+  await assert.rejects(makePlaytest(source,0,3,new AbortController().signal,()=>{}));
+});
+test('practice touch judgement, seek reset, pre-existing hold, fake, drag and flick',()=>{
+  const chart=createChart();
+  chart.judgeLineList[0].notes=[createNote(2,0,0,4),createNote(1,2,0),createNote(2,3,0,4),
+    createNote(4,5,0),createNote(3,6,0),{...createNote(1,7,0),isFake:1},createNote(1,8,0)];
+  const judge=new PracticeJudge(scene(chart),.5,4,1.5,()=>{});
+  const point={x:0,y:50};
+  judge.input('down',1,point,1,10); judge.input('up',1,point,1.1,40);
+  judge.input('down',2,point,1.5,80);
+  judge.advance(1.8); judge.advance(2); judge.advance(2.5);
+  judge.input('move',2,{x:40,y:50},3,100);
+  judge.finish();
+  assert.equal(judge.stats.Perfect,4);
+  assert.equal(judge.stats.Miss,0);
+  judge.reset(2.9); judge.finish();
+  assert.equal(judge.stats.Perfect,0);
+  assert.equal(judge.stats.Miss,1);
+});
+test('playtest host pairs one browser and requires acceptance of each manual revision',async context=>{
+  const host=new PlaytestHost(await realpath(fileURLToPath(new URL('../',import.meta.url))));
+  context.after(()=>host.stop());
+  const {url,key}=await host.start('127.0.0.1',true);
+  const post=(path,body,token)=>fetch(url+'/v1/'+path,{method:'POST',body:JSON.stringify(body),headers:token?{authorization:'Bearer '+token}:{}});
+  assert.equal((await fetch(url+'/')).status,200);
+  const {token}=await (await post('pair',{key})).json();
+  const get=path=>fetch(url+'/v1/'+path,{headers:{authorization:'Bearer '+token}});
+  assert.equal((await post('pair',{key})).status,409);
+  const clip={summary:{start:2,end:4},files:[{name:'chart.json',bytes:new Uint8Array([1,2,3])}]};
+  host.publish(clip);
+  assert.equal((await (await get('status')).json()).phase,'pending');
+  const first=await (await post('1/accept',{},token)).json();
+  const hash=first.files[0].hash;
+  assert.deepEqual([...new Uint8Array(await (await get('1/'+hash)).arrayBuffer())],[1,2,3]);
+  host.publish(clip);
+  assert.equal((await get('1/'+hash)).status,409);
+  assert.equal((await get('2/'+hash)).status,403);
+  await post('2/state',{phase:'declined'},token);
+  assert.equal((await post('2/accept',{},token)).status,403);
+  assert.equal(host.status().connected,true);
+  await post('leave',{},token);
+  assert.equal(host.status().connected,false);
+  assert.equal(host.status().summary,undefined);
+});

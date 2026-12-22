@@ -46,6 +46,9 @@ else {
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(async () => {
     const root = await realpath(resolve(__dirname, '..'));
+    const { installPlaytest } = await import(pathToFileURL(resolve(__dirname, 'playtest.mjs')).href);
+    const stopPlaytest = installPlaytest({ ipcMain, root, window: () => mainWindow, origin });
+    app.on('before-quit', stopPlaytest);
     const { ChartExportDestination, installChartExport } = await import(pathToFileURL(resolve(__dirname, 'chart-export.mjs')).href);
     const chartExports = await new ChartExportDestination(resolve(app.getPath('userData'), 'chart-export.json'), app.getPath('downloads')).initialize();
     installChartExport({ ipcMain, service: chartExports, window: () => mainWindow, origin, dialog });
@@ -197,7 +200,7 @@ else {
           if (!agentSourceBundle) agentSourceBundle = import(pathToFileURL(resolve(root, 'desktop/agent-source.mjs')).href).then(module => module.createAgentSourceBundle(root)).then(bundle => JSON.stringify(bundle)).catch(error => { agentSourceBundle = null; throw error; });
           const content = await agentSourceBundle; return new Response(request.method === 'HEAD' ? null : content, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
         }
-        if (!['index.html', 'styles.css', 'protocols/MOD-PROTOCOL.zh-CN.md', 'protocols/GLOBAL-EVENTS-PROTOCOL.zh-CN.md', 'protocols/ANIMATION-CURVES-PROTOCOL.zh-CN.md', 'protocols/VIDEO-RENDER.zh-CN.md', 'protocols/EDITOR-SKIN-PROTOCOL.zh-CN.md', 'protocols/DESKTOP-STORAGE.zh-CN.md', 'protocols/AUDIO-SEPARATION.zh-CN.md', 'schemas/editor-skin-v1.schema.json', 'schemas/editor-skin-components.v1.json', 'schemas/mod-v1.schema.json', 'schemas/mod-api-v1.d.ts'].includes(relative) && !relative.startsWith('src/') && !relative.startsWith('assets/')) return new Response('Not found', { status: 404 });
+        if (!['index.html', 'styles.css', 'protocols/PLAYTEST.zh-CN.md', 'protocols/MOD-PROTOCOL.zh-CN.md', 'protocols/GLOBAL-EVENTS-PROTOCOL.zh-CN.md', 'protocols/ANIMATION-CURVES-PROTOCOL.zh-CN.md', 'protocols/VIDEO-RENDER.zh-CN.md', 'protocols/EDITOR-SKIN-PROTOCOL.zh-CN.md', 'protocols/DESKTOP-STORAGE.zh-CN.md', 'protocols/AUDIO-SEPARATION.zh-CN.md', 'schemas/editor-skin-v1.schema.json', 'schemas/editor-skin-components.v1.json', 'schemas/mod-v1.schema.json', 'schemas/mod-api-v1.d.ts'].includes(relative) && !relative.startsWith('src/') && !relative.startsWith('assets/')) return new Response('Not found', { status: 404 });
         const path = await realpath(resolve(root, relative));
         if (!path.startsWith(root + sep)) return new Response('Not found', { status: 404 });
         const response = await net.fetch(pathToFileURL(path).href);
@@ -221,6 +224,8 @@ else {
     mainWindow.webContents.on('did-start-loading', cancelAgentNetwork);
     mainWindow.webContents.on('did-start-loading', stopPerformanceMonitor);
     mainWindow.webContents.on('render-process-gone', stopPerformanceMonitor);
+    mainWindow.webContents.on('render-process-gone', stopPlaytest);
+    mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, main) => { if (main && !inPlace) stopPlaytest(); });
     mainWindow.webContents.on('render-process-gone', endEditorCapture);
     mainWindow.webContents.on('destroyed', endEditorCapture);
     mainWindow.webContents.on('did-start-loading', endEditorCapture);

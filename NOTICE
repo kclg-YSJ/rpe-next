@@ -9,6 +9,7 @@ Required Notice: Re:PhiEdit Next is reconstructed from the original Re:PhiEdit (
 感谢 NyamonZone 提供内置的 Nyamon 模组市场，基于其 1.0.2 版本集成与维护。
 音符资源包兼容 Phira / prpr 的资源包格式。YAML 解析使用 js-yaml 5.5.0（MIT），其许可见 src/core/vendor/LICENSE-js-yaml.txt。
 模组 ES 模块语法解析使用 Acorn 8.19.0（MIT），其许可见 src/core/vendor/LICENSE-acorn.txt。
+真机试玩配对二维码使用 qrcode-generator 2.0.4（MIT），见 src/core/vendor/qrcode.mjs 和 src/core/vendor/LICENSE-qrcode.txt。
 网页端编辑器截图使用 html-to-image 1.11.13（MIT），其许可见 src/core/vendor/LICENSE-html-to-image.txt。
 可选的本机声部分离使用 Demucs（MIT，adefossez/demucs）及其模型，通过独立Python环境安装；程序包不捆绑其运行库与模型。
 可选的桌面本地语音输入使用 sherpa-onnx（Apache-2.0，k2-fsa/sherpa-onnx）与 X-ASR 中英流式模型（Apache-2.0，Gilgamesh-J/X-ASR），运行库及模型经用户选择位置后下载，不随程序包捆绑。

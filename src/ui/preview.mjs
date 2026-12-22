@@ -418,6 +418,7 @@ export class Preview {
         const repetitions = entry.multiplicity ?? 1;
         if (context instanceof CountedNoteBatch) context.repetitions = repetitions;
         if ((note.type === 2) !== (pass.kind === 'hold')) continue;
+        if (this.playtestHits?.has(note)) continue;
         const position = previewNotePosition(runtime.noteState(entry, state, seconds), runtime.line, positionScale);
         if (position.alpha <= 0 || position.size === 0) continue;
         const highlight = this.highlight !== false && this.noteDraft.simultaneous(entry, this.simultaneous, this.simultaneousCounts);

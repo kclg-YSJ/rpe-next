@@ -897,7 +897,7 @@ subscribeLibrary(change => {
 
 function setHome(visible) {
   checkpointEditTime();
-  if (visible) chartFind?.close();
+  if (visible) { chartFind?.close(); playtestPanel?.hide(); }
   if (visible) { openRequest++; projectLoading.clear(); }
   if (visible) closeShaderWorkspace();
   if (visible) speedCurve.close();
@@ -961,6 +961,7 @@ function openTimelineContextMenu(event, canvas = null, markerIndex = null) {
   element('#timeline-add-marker').hidden = !canvas;
   element('#timeline-delete-marker').hidden = markerIndex === null;
   element('#timeline-selection-interval').hidden = markerIndex !== null;
+  element('#timeline-chart-find').hidden = markerIndex !== null;
   element('#timeline-placement-defaults').hidden = markerIndex !== null;
   const speedCurveItem = element('#timeline-speed-curve');
   speedCurveItem.hidden = markerIndex !== null;
@@ -1010,6 +1011,7 @@ element('#timeline-delete-marker').addEventListener('click', deleteTimelineMarke
 element('#timeline-selection-interval').addEventListener('click', () => {
   const bounds = element('#timeline-context-menu').getBoundingClientRect(); closeTimelineContextMenu(); selectionIntervalPanel.open(bounds.left, bounds.top);
 });
+element('#timeline-chart-find').addEventListener('click', () => openChartFind().catch(reportError));
 element('#timeline-placement-defaults').addEventListener('click', () => {
   const bounds = element('#timeline-context-menu').getBoundingClientRect(); closeTimelineContextMenu(); placementDefaultsPanel.open(bounds.left, bounds.top);
 });
@@ -1334,6 +1336,7 @@ session.addEventListener('change', renderSession);
 function replaceChart(chart, name, nextAssets = new Map(), nextFolders = [], options = {}) {
   checkpointEditTime();
   chartFind?.close();
+  playtestPanel?.reset();
   openRequest++; projectLoading.clear();
   guideTool.clear();
   guideTool.clearClipboard();
@@ -1640,6 +1643,22 @@ listen('#render-video', async () => {
   } catch (error) { reportError(error); }
 });
 listen('#view-toggle', () => togglePreview());
+let playtestPanel = null;
+if (window.rpenPlaytest) {
+  const button = document.createElement('button');
+  button.id = 'playtest'; button.type = 'button'; button.title = t('trial.title');
+  button.setAttribute('aria-label',button.title); button.setAttribute('aria-expanded','false');
+  element('#view-toggle').after(button);
+  button.onclick = async () => {
+    try {
+      const { createPlaytestPanel } = await import('./playtest-panel.mjs');
+      if (atHome || !hasDocument) return;
+      if (session.largeDocument) { notify(t('trial.unsupported'),'warning'); return; }
+      playtestPanel ??= createPlaytestPanel(button, () => ({session, audio, preview, skin, images, assets, chartName, tempo, loop}));
+      playtestPanel.toggle();
+    } catch (error) { reportError(error); }
+  };
+}
 listen('#close-preview', () => togglePreview(false, true));
 listen('#background', () => element('#background-input').click());
 element('#background-input').addEventListener('change', async event => {
@@ -2019,6 +2038,7 @@ function locateDiagnosticIssue(issue) {
 let chartFind = null;
 async function openChartFind() {
   if (atHome || !hasDocument || dialogOpen()) return;
+  closeTimelineContextMenu();
   if (chartFind) { chartFind.focus(); return; }
   const source = session;
   const { showChartFind } = await import('./chart-find.mjs');
@@ -2160,12 +2180,16 @@ window.addEventListener('blur', () => {
 window.addEventListener('keydown', async event => {
   if (mods?.runtime.locks.size) return;
   const target = event.target;
+  if (playtestPanel?.handleKey(event)) return;
+  if (pendingTimelineMenu && !dialogOpen() && !event.isComposing && event.key === 'Escape') {
+    event.preventDefault(); event.stopImmediatePropagation(); closeTimelineContextMenu(); return;
+  }
   if (chartFind && !dialogOpen() && !event.isComposing) {
     if (event.key === 'Escape' || event.key === 'F3' || shortcutMatches(event, preferences.hotkeys.ChartFind)) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') { if (!chartFind.cancelDrag()) chartFind.close(); }
       else if (event.key === 'F3') chartFind.navigate(event.shiftKey ? -1 : 1);
-      else chartFind.focus();
+      else openChartFind().catch(reportError);
       return;
     }
     if (chartFind.root.contains(target) && target.tagName !== 'BUTTON') return;

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>RPEN · Playtest</title>
+  <link rel="stylesheet" href="./playtest-phone.css">
+  <script type="module" src="./playtest-phone.mjs"></script>
+</head>
+<body>
+  <main id="stage" hidden>
+    <div id="scene"><canvas id="screen"></canvas></div>
+    <div id="touch"></div>
+    <output id="combo"></output>
+    <output id="grade"></output>
+    <button id="pause" data-label="pause"></button>
+    <div id="bar"></div>
+    <section id="controls" hidden>
+      <div class="row"><strong id="phase"></strong><span id="time"></span></div>
+      <input id="seek" type="range" min="0" step="0.001" data-label="seek">
+      <div id="stats"></div>
+      <div class="row">
+        <button id="back" data-label="back"></button>
+        <button id="forward" data-label="forward"></button>
+        <label><span data-label="speed"></span> <select id="speed"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option></select>×</label>
+        <label><input type="checkbox" id="repeat"><span data-label="repeat"></span></label>
+      </div>
+      <div class="row">
+        <label><span data-label="delay"></span> <input type="number" id="delay" min="-300" max="300" value="0"></label>
+        <label><input type="checkbox" id="volume" checked><span data-label="volume"></span></label>
+      </div>
+      <div class="row">
+        <button id="lobby" data-label="lobby"></button>
+        <button id="restart" data-label="restart"></button>
+        <button id="resume" class="accent" data-label="resume"></button>
+      </div>
+    </section>
+  </main>
+  <section id="receiver">
+    <div class="row"><small>RPEN</small><span id="status"></span></div>
+    <h1 data-label="title"></h1>
+    <form id="portal" hidden>
+      <p data-label="portal"></p>
+      <input id="address" inputmode="url" placeholder="192.168.1.2:12345" data-label="address" required>
+      <button class="accent" data-label="open"></button>
+    </form>
+    <form id="pairing" hidden>
+      <input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" data-label="code" required>
+      <button class="accent" data-label="pair"></button>
+    </form>
+    <div id="paired" hidden>
+      <p id="waiting" data-label="waitPhone"></p>
+      <div id="request" hidden>
+        <strong id="title"></strong>
+        <p id="details"></p>
+        <div class="row">
+          <button id="decline" data-label="decline"></button>
+          <button id="accept" class="accent" data-label="accept"></button>
+        </div>
+      </div>
+      <p id="result" role="status"></p>
+      <button id="play" class="accent" data-label="play" hidden></button>
+      <label><input id="auto" type="checkbox"><span data-label="auto"></span></label>
+      <label><input id="auto-start" type="checkbox"><span data-label="autoStart"></span></label>
+      <div class="row"><small data-label="landscape"></small><button id="leave" data-label="stop"></button></div>
+    </div>
+  </section>
+</body>
+</html>
