@@ -79,6 +79,56 @@ test('零时长和零速度 Hold 在判定前保留头尾，判定瞬间隐藏�
   }
 });
 
+test('207 BPM 停速后等时倒流再回正，贴线 Tap 在正负相消残差下均可见', () => {
+  const tempo = new TempoMap([{ bpm: 207, startTime: [0, 0, 1] }]);
+  const speed = 10.349999785423279;
+  for (const beat of [81, 82, 85]) {
+    const line = createLine();
+    line.eventLayers[0].speedEvents = [[0, 4.5], [26, speed], [38, 0], [beat - 4, -speed], [beat - 2, speed]]
+      .map(([start, value]) => createEvent(value, value, start, start + 1));
+    line.eventLayers[0].alphaEvents = [createEvent(0)];
+    line.notes = [createNote(1, beat, 0)];
+    const runtime = new LineRuntime(line, tempo), entry = runtime.notes[0];
+    for (const t of [16.73, 16.88, entry.start, 16.73]) {
+      const state = runtime.state(t);
+      assert.ok(Math.abs(entry.startFloor - state.floor) < 1e-10);
+      assert.deepEqual(runtime.visibleNotes(t, state), [entry], 'beat ' + beat + ' at ' + t);
+    }
+    assert.deepEqual(runtime.visibleNotes(entry.end + .01, runtime.state(entry.end + .01)), []);
+  }
+});
+
+test('遮罩只对原始距离的零边界容错，保留朝向、倍率、偏移、时间窗和实际坐标', () => {
+  const line = createLine(), tempo = new TempoMap(createChart().BPMList);
+  line.eventLayers[0].speedEvents = [createEvent(0)];
+  const tap = createNote(1, 4, 0);
+  line.notes = [
+    { ...tap, yOffset: -1e-8, speed: 1e6 },
+    { ...tap, yOffset: -1.01e-8, above: 2 },
+    { ...tap, yOffset: -15, speed: -1 },
+    { ...tap, yOffset: -300, speed: 0 },
+    { ...tap, yOffset: 5, speed: -1 },
+    { ...tap, yOffset: -1e-12, visibleTime: .1 },
+    { ...createNote(2, 3, 0, 5), yOffset: -1e-10 },
+  ];
+  const runtime = new LineRuntime(line, tempo), state = runtime.state(0);
+  assert.deepEqual(runtime.visibleNotes(0, state).map(e => e.index).sort(), [0, 3, 4, 6]);
+  assert.equal(runtime.noteState(runtime.notes[0], state, 0).y, -.01);
+  assert.equal(runtime.noteState(runtime.notes[6], state, 0).tail, -1e-10);
+  assert.deepEqual(runtime.visibleNotes(0, { ...state, alpha: -1 }), []);
+  const uncovered = new LineRuntime({ ...line, isCover: 0 }, tempo);
+  assert.equal(uncovered.visibleNotes(0, state).length, 6);
+});
+
+test('遮罩看 Hold 尾而非头，大累计距离不会吞掉负 Y 偏移', () => {
+  const line = createLine(), tempo = new TempoMap(createChart().BPMList);
+  line.eventLayers[0].speedEvents = [createEvent(1e9, 1e9, 0, 1), createEvent(0, 0, 1, 2), createEvent(1, 1, 2, 3)];
+  line.notes = [{ ...createNote(1, 2, 0), yOffset: -1e-7 }, { ...createNote(2, 2, 0, 3), yOffset: -1 }];
+  const runtime = new LineRuntime(line, tempo);
+  assert.deepEqual(runtime.visibleNotes(.75, runtime.state(.75)).map(e => e.index), [1]);
+  assert.deepEqual(runtime.visibleNotes(1.499, runtime.state(1.499)), []);
+});
+
 test('大累计流速下带小数 Y 偏移的静止 Hold 首尾严格重合，不因相消误差翻转方向', () => {
   const chart = createChart(), line = chart.judgeLineList[0], tempo = new TempoMap(chart.BPMList);
   line.eventLayers[0].speedEvents = [createEvent(193803.5502958581 / 120, undefined, 0, 2), createEvent(0, 0, 2, 100)];

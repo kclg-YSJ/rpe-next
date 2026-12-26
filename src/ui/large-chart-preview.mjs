@@ -182,11 +182,11 @@ export class LargeChartPreview {
     const noteSize = (this.settings.noteSize ?? 175) * scale;
     const rows = this.buffer.notes;
     for (const hold of [true, false]) for (const index of this.scene.order) {
-      const state = states[index], line = this.scene.lines[index].line; if (state.alpha < 0) continue;
+      const state = states[index], runtime = this.scene.lines[index]; if (state.alpha < 0) continue;
       target.save(); target.translate(width / 2 + state.x * scale, height / 2 - state.y * scale); target.rotate(state.rotation * Math.PI / 180);
       for (const offset of this.buffer.lines[index][hold ? 0 : 1]) {
         const start = rows[offset + 2], end = rows[offset + 3], speed = rows[offset + 7], floor = rows[offset + 10], endFloor = rows[offset + 11];
-        if (end < seconds || start - seconds > 999999 || line.isCover === 1 && speed !== 0 && (hold ? endFloor : floor) < state.floor) continue;
+        if (end < seconds || start - seconds > 999999 || runtime.isFloorCovered(state, hold ? endFloor : floor, speed, rows[offset + 16])) continue;
         const side = rows[offset + 5] ? 1 : -1, y = (hold && start <= seconds ? 0 : floor - state.floor) * speed * side * position.y, tail = (endFloor - state.floor) * speed * side * position.y;
         const x = rows[offset + 4] * position.x * scale; target.globalAlpha = rows[offset + 9];
         if (hold) this.skin.hold(target, x, -y * scale, -tail * scale, noteSize * rows[offset + 8], Boolean(rows[offset + 12]), start > seconds, undefined, noteSize, side);

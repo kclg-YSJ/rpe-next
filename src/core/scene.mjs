@@ -5,6 +5,10 @@ import { upperBound } from './beat.mjs';
 import { noteIsAbove } from './chart.mjs';
 import { trajectoryHasRotation } from './curve-trajectory.mjs';
 
+// Equal forward and reverse travel can leave a tiny negative residual.
+// This tolerance is in unscaled stage units, only for the cover test.
+const COVER_DISTANCE_EPSILON = 1e-8;
+
 export class ControlCurve {
   constructor(points, property) {
     this.property = property;
@@ -76,13 +80,24 @@ export class LineRuntime {
       incline: this.extended.inclineEvents.value(seconds), floor: this.floor(seconds) };
   }
 
+  isFloorCovered(state, targetFloor, speed, yOffset) {
+    // Subtract cumulative floors before applying the offset, as in noteState.
+    return this.line.isCover === 1 && speed !== 0 &&
+      targetFloor - state.floor + (yOffset ?? 0) < -COVER_DISTANCE_EPSILON;
+  }
+
+  isNoteCovered(entry, state) {
+    const { note, startFloor, endFloor } = entry;
+    return this.isFloorCovered(state, note.type === 2 ? endFloor : startFloor, note.speed, note.yOffset);
+  }
+
   visibleNotes(seconds, state, radius = 1600) {
     if (!this.notes.length || state.alpha < 0) return [];
     const range = radius / this.minSpeed;
     const matches = [];
     const append = entry => {
       if (entry.end < seconds || entry.start - seconds > (entry.note.visibleTime ?? 999999)) return;
-      if (this.line.isCover === 1 && (entry.note.speed ?? 1) !== 0 && (entry.note.type === 2 ? entry.tail : entry.floor) < state.floor) return;
+      if (this.isNoteCovered(entry, state)) return;
       matches.push(entry);
     };
     if (this.hasYControl) this.notes.forEach(append);

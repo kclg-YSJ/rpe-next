@@ -67,7 +67,8 @@ export async function deepDiagnostics(chart, options = {}, progress = () => {}) 
       let point = { x: state.x + local.x * Math.cos(angle) + local.y * Math.sin(angle), y: state.y - local.x * Math.sin(angle) + local.y * Math.cos(angle) };
       if (projection) { const screen = projection.project(point); point = screen ? { x: screen.x - width / 2, y: height / 2 - screen.y } : { x: Infinity, y: Infinity }; }
       const inside = Math.abs(point.x) <= width / 2 + 1e-6 && Math.abs(point.y) <= height / 2 + 1e-6;
-      return { inside, width: local.size, visible: inside && state.alpha >= 0 && local.alpha > 0 && local.size !== 0 && entry.start - seconds <= (entry.note.visibleTime ?? 999999) + 1e-8 && !(runtime.line.isCover === 1 && (entry.note.type === 2 ? entry.tail : entry.floor) < state.floor) };
+      return { inside, width: local.size, visible: inside && state.alpha >= 0 && local.alpha > 0 && local.size !== 0 &&
+        entry.start - seconds <= (entry.note.visibleTime ?? 999999) + 1e-8 && !runtime.isNoteCovered(entry, state) };
     };
     for (const entry of valid) {
       const where = { line: lineIndex, index: entry.index, beat: tempo.beat(entry.start, runtime.line.bpmfactor ?? 1), path: `notes[${entry.index}]`, deep: true, removable: false };
