@@ -41,7 +41,11 @@ export class LargeChartView {
       runtime.holdIndex=new IntervalIndex(list.filter(e=>e.note.type===2),e=>e.start,e=>e.end);
       runtime.minSpeed=list.reduce((v,e)=>Math.min(v,Math.abs(e.note.speed)||1),1);
       const visible=[];runtime.visibleNotes=(seconds,state)=>{
-        let n=0;if(state.alpha>=0&&this.contains(seconds))for(const entry of list)if(entry.end>=seconds&&entry.start-seconds<=(entry.note.visibleTime??999999)&&!(runtime.line.isCover===1&&entry.note.speed!==0&&(entry.note.type===2?entry.tail:entry.floor)<state.floor))visible[n++]=entry;
+        let n = 0;
+        if (state.alpha >= 0 && this.contains(seconds)) for (const entry of list) {
+          if (entry.end >= seconds && entry.start - seconds <= (entry.note.visibleTime ?? 999999) &&
+              !runtime.isNoteCovered(entry, state)) visible[n++] = entry;
+        }
         visible.length=n;return visible;
       };
     }

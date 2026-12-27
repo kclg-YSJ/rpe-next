@@ -224,6 +224,16 @@ test('深度检查判定位置使用比例、父线和偏移；Fake 不参与，
   const parent = createLine(); parent.eventLayers[0].moveYEvents = [createEvent(450)]; c.judgeLineList.push(parent); c.judgeLineList[0].father = 1; c.judgeLineList[0].notes = [createNote(1, 4, 675)];
   assert.equal(byCode(await deepDiagnostics(c, { ratio: 16 / 9 }), 'outScreen').length, 0);
 });
+test('深度可读时间与预览使用相同的贴线容差和零倍率遮罩豁免', async () => {
+  const chart = createChart(), line = chart.judgeLineList[0];
+  line.eventLayers[0].speedEvents = [createEvent(0)];
+  line.notes = [
+    { ...createNote(1, 4, 0), yOffset: -1e-11 },
+    { ...createNote(1, 5, 0), yOffset: -20, speed: 0 },
+    { ...createNote(1, 6, 0), yOffset: -20 },
+  ];
+  assert.deepEqual(byCode(await deepDiagnostics(chart), 'shortRead').map(issue => issue.index), [2]);
+});
 test('Flick/Drag 后接 Tap 使用实际秒和 40–160ms/200 横坐标阈值、方向及 Fake 隔离', async () => {
   const c = createChart(); c.judgeLineList[0].notes = [createNote(3, 4, -300), createNote(1, 4.2, -300), createNote(4, 6, 300), createNote(1, 6.2, 300), createNote(3, 8, -300), createNote(1, 8.4, -300), { ...createNote(4, 10, 300), isFake: true }, createNote(1, 10.2, 300)];
   const issues = await deepDiagnostics(c); assert.equal(byCode(issues, 'tapAfterFlick').length, 1); assert.equal(byCode(issues, 'tapAfterFlick')[0].severity, 'error'); assert.equal(byCode(issues, 'tapAfterDrag').length, 1);

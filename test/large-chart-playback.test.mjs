@@ -5,6 +5,45 @@ import { runInNewContext } from 'node:vm';
 import { EditorPlayback } from '../src/application/playback.mjs';
 import { LargeChartHitSounds } from '../src/platform/large-chart-hitsounds.mjs';
 import { HitSounds } from '../src/platform/hitsounds.mjs';
+import { createChart, createEvent } from '../src/core/chart.mjs';
+import { SceneRuntime } from '../src/core/scene.mjs';
+import { TempoMap } from '../src/core/tempo.mjs';
+import { LargeChartView } from '../src/ui/large-chart-view.mjs';
+import { LargeChartPreview } from '../src/ui/large-chart-preview.mjs';
+import { LARGE_NOTE_FIELDS } from '../desktop/large-chart-store.mjs';
+
+test('超大谱窗口与独立预览均保留贴线音符和零倍率音符，剔除实际越线音符', t => {
+  const chart = createChart(), tempo = new TempoMap(chart.BPMList);
+  chart.judgeLineList[0].eventLayers[0].speedEvents = [createEvent(-1e-11)];
+  const scene = new SceneRuntime(); scene.compile(chart, tempo);
+  const stride = LARGE_NOTE_FIELDS.length, floor = time => scene.lines[0].floor(time);
+  const rows = [{}, { u: -15 }, { u: -15, v: 0 }, { t: 2, z: 4, e: 2, q: floor(2) }];
+  const notes = new Float64Array(rows.flatMap((fields, index) => {
+    const row = { l: 0, t: 1, s: 1, e: 1, x: index, a: 1, f: 0, v: 1, w: 1, n: 1, p: floor(1), q: floor(1),
+      h: 0, id: index + 1, b: 2, z: 2, u: 0, d: 999999, alpha: 255, ...fields };
+    return LARGE_NOTE_FIELDS.map(key => row[key]);
+  }));
+  const buffer = { seconds: 0, end: .5, notes, stride, lines: [[[3 * stride], [0, stride, 2 * stride]]], completions: [], combo: 0 };
+  const view = new LargeChartView({ revision: 0, pageGeneration: 0, locations: new Map() });
+  const preview = { scene, noteDraft: {} };
+  view.set(buffer); view.prepare(preview, chart, tempo);
+  const runtime = preview.scene.lines[0];
+  assert.deepEqual(runtime.visibleNotes(0, runtime.state(0)).map(e => e.note.positionX), [0, 2, 3]);
+  assert.deepEqual(runtime.visibleNotes(.6, runtime.state(.6)), []);
+
+  const dpr = globalThis.devicePixelRatio;
+  t.after(() => { if (dpr === undefined) delete globalThis.devicePixelRatio; else globalThis.devicePixelRatio = dpr; });
+  globalThis.devicePixelRatio = 1;
+  const drawn = [];
+  const ctx = new Proxy({}, { get: () => () => {} });
+  const player = Object.assign(Object.create(LargeChartPreview.prototype), {
+    scene, buffer, settings: {}, summary: { realNotes: 4 }, stage: { getBoundingClientRect: () => ({ width: 1350, height: 900 }) },
+    canvas: {}, context: ctx, skin: { head: (_, type, x) => drawn.push(x), hold: (_, x) => drawn.push(x) },
+    batch: { begin: () => ctx, end: () => true },
+  });
+  player.draw(0);
+  assert.deepEqual(drawn, [3, 0, 2]);
+});
 
 test('buffering retains playback intent across stale reads, and manual pause or seek cancels it', async () => {
   const audio = { playing: true, time: 10, pause() { this.playing=false; }, async play() { this.playing=true; }, seek(value) { this.time=value; } };
