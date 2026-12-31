@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, mkdtemp, open, rm, rename, lstat, stat, readdir } from 'node:fs/promises';
 import { resolve, join, dirname, isAbsolute, sep } from 'node:path';
 import { SEPARATION_MODELS } from '../src/core/audio-sources.mjs';
-import { separationSetupSupport, prepareAudioPython } from './audio-setup.mjs';
+import { separationSetupSupport, prepareAudioPython, TORCH_INDEX_URLS, torchAccelerator, rocmAcceleratorSupported } from './audio-setup.mjs';
 import { withAudioStorage } from './audio-storage.mjs';
 
 const MAX_INPUT = 1024 ** 3, CHUNK = 1024 ** 2;
@@ -28,6 +28,8 @@ export class AudioSeparationService extends PythonAudioRuntime {
     if (this.jobs.size || this.installing || this.beginning) throw Error('已有分离或安装任务'); this.installing = true; this.installController = new AbortController();
     const externalSignal = signal, cancel = () => this.installController?.abort(); externalSignal?.addEventListener('abort', cancel, { once: true }); if (externalSignal?.aborted) cancel(); signal = this.installController.signal;
     try {
+      const accelerator = torchAccelerator(gpu);
+      if (accelerator === 'rocm' && !rocmAcceleratorSupported()) throw Error('当前平台不支持 AMD ROCm 加速');
       const automatic = !basePython;
       if (automatic) { const setup = separationSetupSupport(); if (!setup.supported) throw Error(setup.message); basePython = await this.preparePython(this, signal, { fetcher: this.setupFetch }); }
       if (!isAbsolute(basePython) || !(await stat(basePython)).isFile()) throw Error('请选择Python可执行文件');
@@ -37,9 +39,10 @@ export class AudioSeparationService extends PythonAudioRuntime {
       const python = join(runtime, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
       const temporary = join(this.dataRoot, 'temp'); await mkdir(temporary, { recursive: true });
       const env = this.environment();
-      this.progress({ id: 'environment', stage: 'dependencies', message: gpu ? '安装 NVIDIA 加速推理库，下载可能较大…' : '安装 CPU 推理库，首次下载可能需要几分钟…' });
-      const index = process.platform === 'darwin' ? [] : ['--index-url', gpu ? 'https://download.pytorch.org/whl/cu128' : 'https://download.pytorch.org/whl/cpu'];
-      const torchPackage = process.platform === 'darwin' ? process.arch === 'x64' ? 'torch==2.2.2' : 'torch==2.10.0' : gpu ? 'torch==2.10.0+cu128' : 'torch==2.10.0+cpu';
+      const accelerationLabel = accelerator === 'rocm' ? 'AMD ROCm' : accelerator === 'cuda' ? 'NVIDIA' : 'CPU';
+      this.progress({ id: 'environment', stage: 'dependencies', message: accelerator === 'cpu' ? '安装 CPU 推理库，首次下载可能需要几分钟…' : `安装 ${accelerationLabel} 加速推理库，下载可能较大…` });
+      const index = process.platform === 'darwin' ? [] : ['--index-url', TORCH_INDEX_URLS[accelerator]];
+      const torchPackage = process.platform === 'darwin' ? process.arch === 'x64' ? 'torch==2.2.2' : 'torch==2.10.0' : accelerator === 'rocm' ? 'torch==2.10.0+rocm7.1' : accelerator === 'cuda' ? 'torch==2.10.0+cu128' : 'torch==2.10.0+cpu';
       await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', ...index, torchPackage], { signal, id: 'environment', env });
       this.progress({ id: 'environment', stage: 'dependencies', message: '安装 Demucs 声部分离工具…' });
       await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', 'demucs==4.1.0', process.platform === 'darwin' && process.arch === 'x64' ? 'numpy>=1.26,<2' : 'numpy>=1.26,<3'], { signal, id: 'environment', env });
@@ -120,12 +123,15 @@ export function installAudioSeparation({ ipcMain, service, origin, window: getWi
       return await withAudioStorage(service, async () => {
         if (action === 'choosePython' || action === 'install' || action === 'installManual') {
           if (action !== 'choosePython') {
-            const gpuAvailable = process.platform !== 'darwin' && process.arch === 'x64', buttons = gpuAvailable ? ['安装（CPU）', '安装（NVIDIA 加速）', '取消'] : ['安装（CPU）', '取消'];
-            const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '准备声部分离环境', detail: action === 'install' ? '自动下载独立 Python 和 Demucs，无需预先安装 Python，也不改变系统环境。首次下载需要网络和数 GB 可用空间，之后可复用。CPU 适用于所有支持的桌面系统；NVIDIA 加速需要兼容显卡和驱动。音频只在本机处理。' : '选择 Python 3.10–3.12，创建独立 Demucs 环境，不向系统 Python 安装依赖。首次安装和模型下载需要联网。', buttons, defaultId: 0, cancelId: buttons.length - 1 });
+            const gpuAvailable = process.platform !== 'darwin' && process.arch === 'x64', rocmAvailable = rocmAcceleratorSupported(), buttons = gpuAvailable ? ['安装（CPU）', '安装（NVIDIA 加速）', ...(rocmAvailable ? ['安装（AMD ROCm 加速）'] : []), '取消'] : ['安装（CPU）', '取消'];
+            const accelerationDetail = rocmAvailable ? 'CPU 适用于所有支持的桌面系统；NVIDIA 加速需要兼容显卡和驱动；AMD ROCm 加速适用于已配置 ROCm 驱动的 Linux x64。' : 'CPU 适用于所有支持的桌面系统；NVIDIA 加速需要兼容显卡和驱动。';
+            const detail = action === 'install' ? `自动下载独立 Python 和 Demucs，无需预先安装 Python，也不改变系统环境。首次下载需要网络和数 GB 可用空间，之后可复用。${accelerationDetail}音频只在本机处理。` : '选择 Python 3.10–3.12，创建独立 Demucs 环境，不向系统 Python 安装依赖。首次安装和模型下载需要联网。';
+            const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '准备声部分离环境', detail, buttons, defaultId: 0, cancelId: buttons.length - 1 });
             if (answer.response === buttons.length - 1) return { ok: true, result: null };
-            if (action === 'install') return { ok: true, result: await service.install(undefined, undefined, gpuAvailable && answer.response === 1) };
+            const accelerator = !gpuAvailable || answer.response === 0 ? 'cpu' : answer.response === 1 ? 'cuda' : rocmAvailable && answer.response === 2 ? 'rocm' : 'cpu';
+            if (action === 'install') return { ok: true, result: await service.install(undefined, undefined, accelerator) };
             const selected = await dialog.showOpenDialog(getWindow(), { title: '选择基础 Python 3.10–3.12', properties: ['openFile'] }); if (selected.canceled) return { ok: true, result: null };
-            return { ok: true, result: await service.install(selected.filePaths[0], undefined, gpuAvailable && answer.response === 1) };
+            return { ok: true, result: await service.install(selected.filePaths[0], undefined, accelerator) };
           }
           const selected = await dialog.showOpenDialog(getWindow(), { title: '选择已安装 Demucs 4.1 的 Python', properties: ['openFile'] });
           if (selected.canceled) return { ok: true, result: null };

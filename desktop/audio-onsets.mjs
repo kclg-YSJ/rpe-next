@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, mkdtemp, open, rm, rename, readdir, lstat, stat } from 'node:fs/promises';
 import { resolve, join, dirname, sep, isAbsolute } from 'node:path';
 import { PythonAudioRuntime } from './python-audio-runtime.mjs';
+import { TORCH_INDEX_URLS, torchAccelerator, rocmAcceleratorSupported } from './audio-setup.mjs';
 import { withAudioStorage } from './audio-storage.mjs';
 
 export const DDC_REVISION = 'd02aad36297a90e00848c32f6492fad1b43b7912';
@@ -20,13 +21,16 @@ export class AudioOnsetService extends PythonAudioRuntime {
     try { const python = await this.configuredPython(), info = await this.run(python, ['-u', this.script, 'probe'], { timeout: 90000 }); if (info?.engine !== 'ddc' || info.frameRate !== 100) throw Error('DDC 模型未正确安装'); return { ...info, ready: true, pythonPath: python, revision: DDC_REVISION }; }
     catch (error) { return { ready: false, message: error.message }; }
   }
-  async install(basePython) {
+  async install(basePython, gpu = false) {
     if (this.jobs.size || this.installing || this.beginning) throw Error('已有起音检测或安装任务'); this.installing = true; this.installController = new AbortController(); const signal = this.installController.signal;
     try {
+      const accelerator = torchAccelerator(gpu);
+      if (accelerator === 'rocm' && !rocmAcceleratorSupported()) throw Error('当前平台不支持 AMD ROCm 加速');
       if (!isAbsolute(basePython) || !(await stat(basePython)).isFile()) throw Error('请选择 Python 可执行文件');
       await mkdir(this.root, { recursive: true }); const runtime = join(this.root, 'runtime'), temporary = join(this.dataRoot, 'temp'); await mkdir(temporary, { recursive: true });
       await this.run(basePython, ['-m', 'venv', runtime], { signal, id: 'environment', timeout: 180000 });
       const python = join(runtime, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+      if (process.platform !== 'darwin') await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--index-url', TORCH_INDEX_URLS[accelerator], 'torch==2.10.0'], { signal, id: 'environment', env: this.environment() });
       await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', `https://github.com/chrisdonahue/ddc_onset/archive/${DDC_REVISION}.zip`, 'scipy>=1.11,<2', 'numpy>=1.26,<3'], { signal, id: 'environment', env: this.environment() });
       await this.configure(python); return this.probe();
     } finally { this.installing = false; this.installController = null; }
@@ -88,9 +92,16 @@ export function installAudioOnsets({ ipcMain, service, origin, window: getWindow
       if (event.sender !== getWindow()?.webContents || event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(origin + '/') || !Array.isArray(args)) throw Error('无权限');
       return await withAudioStorage(service, async () => {
         if (action === 'choosePython' || action === 'install') {
-          if (action === 'install') { const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '安装独立 DDC 采音环境？', detail: '选择本机 Python 3.10 或以上版本，另建虚拟环境安装 PyTorch、DDC 和 SciPy。可能下载数 GB，音频仅在本机分析。', buttons: ['安装', '取消'], defaultId: 1, cancelId: 1 }); if (answer.response !== 0) return { ok: true, result: null }; }
+          let accelerator = 'cpu';
+          if (action === 'install') {
+            const gpuAvailable = process.platform !== 'darwin' && process.arch === 'x64', rocmAvailable = rocmAcceleratorSupported(), buttons = gpuAvailable ? ['CPU 安装', 'NVIDIA 加速', ...(rocmAvailable ? ['AMD ROCm 加速'] : []), '取消'] : ['安装', '取消'];
+            const detail = '选择本机 Python 3.10 或以上版本，另建虚拟环境安装 PyTorch、DDC 和 SciPy。可能下载数 GB，音频仅在本机分析。' + (rocmAvailable ? 'Linux x64 可选择 AMD ROCm 加速（需已配置 ROCm 驱动）。' : '');
+            const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '安装独立 DDC 采音环境？', detail, buttons, defaultId: buttons.length - 1, cancelId: buttons.length - 1 });
+            if (answer.response === buttons.length - 1) return { ok: true, result: null };
+            accelerator = !gpuAvailable || answer.response === 0 ? 'cpu' : answer.response === 1 ? 'cuda' : rocmAvailable && answer.response === 2 ? 'rocm' : 'cpu';
+          }
           const selected = await dialog.showOpenDialog(getWindow(), { title: action === 'install' ? '选择基础 Python' : '选择已安装 DDC onset 的 Python', properties: ['openFile'] }); if (selected.canceled) return { ok: true, result: null };
-          if (action === 'install') return { ok: true, result: await service.install(selected.filePaths[0]) };
+          if (action === 'install') return { ok: true, result: await service.install(selected.filePaths[0], accelerator) };
           await service.configure(selected.filePaths[0]); return { ok: true, result: await service.probe() };
         }
         if (!['probe', 'begin', 'write', 'execute', 'read', 'cancel', 'clear'].includes(action)) throw Error('不支持的起音检测操作');

@@ -26,7 +26,7 @@ def main():
         SpectrogramExtractor()
         SpectrogramNormalizer()
         PlacementCNN()
-        emit(kind="result", python=sys.version.split()[0], engine="ddc", version=importlib.metadata.version("ddc_onset"), frameRate=FRAME_RATE, cuda=torch.cuda.is_available())
+        emit(kind="result", python=sys.version.split()[0], engine="ddc", version=importlib.metadata.version("ddc_onset"), frameRate=FRAME_RATE, cuda=torch.cuda.is_available(), hip=getattr(torch.version, "hip", None))
         return
     request = json.loads(Path(args.request).read_text(encoding="utf-8"))
     rate, frames = request["sampleRate"], request["frames"]
@@ -41,7 +41,7 @@ def main():
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available():
-        raise ValueError("CUDA is unavailable; select CPU or auto")
+        raise ValueError("CUDA/ROCm is unavailable; select CPU or auto")
     if rate != SAMPLE_RATE:
         divisor = math.gcd(rate, SAMPLE_RATE)
         audio = resample_poly(audio, SAMPLE_RATE // divisor, rate // divisor).astype(np.float32)

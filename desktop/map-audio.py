@@ -91,7 +91,7 @@ def main():
     from osuT5.osuT5.dataset.data_utils import get_groups, normalize_audio_samples
     from slider import TimingPoint
     if args.mode == "probe":
-        emit(kind="result", engine="mapper", python=sys.version.split()[0], torch=torch.__version__, cuda=torch.cuda.is_available(), mps=torch.backends.mps.is_available(), revision=SOURCE_REVISION)
+        emit(kind="result", engine="mapper", python=sys.version.split()[0], torch=torch.__version__, cuda=torch.cuda.is_available(), hip=getattr(torch.version, "hip", None), mps=torch.backends.mps.is_available(), revision=SOURCE_REVISION)
         return
     rate, frames = request["sampleRate"], request["frames"]
     if not isinstance(rate, int) or not 8000 <= rate <= 192000 or not isinstance(frames, int) or not 0 < frames <= rate * 213:

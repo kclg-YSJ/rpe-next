@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { audioSetupTarget, extractAudioSetupTool, prepareAudioPython, separationSetupSupport } from '../desktop/audio-setup.mjs';
+import { audioSetupTarget, extractAudioSetupTool, prepareAudioPython, separationSetupSupport, rocmAcceleratorSupported, torchAccelerator } from '../desktop/audio-setup.mjs';
 import { AudioSeparationService, installAudioSeparation } from '../desktop/audio-separation.mjs';
 import { PythonAudioRuntime } from '../desktop/python-audio-runtime.mjs';
 import { writeZip } from '../src/platform/archive.mjs';
@@ -44,13 +44,24 @@ test('一键安装成功后才更新配置，失败保留旧环境，手动安�
   const controller = new AbortController(); service.preparePython = async (runtime, signal) => { assert.equal(signal.aborted, true); throw Object.assign(Error('cancelled'), { name: 'AbortError' }); }; controller.abort(); await assert.rejects(service.install(undefined, controller.signal), { name: 'AbortError' });
 });
 
+test('加速模式归一化并支持 ROCm 7.1 分离环境安装', async context => {
+  assert.equal(torchAccelerator(true), 'cuda'); assert.equal(torchAccelerator(false), 'cpu'); assert.equal(torchAccelerator('rocm'), 'rocm'); assert.equal(torchAccelerator('other'), 'cpu');
+  if (!rocmAcceleratorSupported()) return;
+  const root = await fixture(context), calls = [], service = new AudioSeparationService(root, { script: 'fixture', preparePython: async () => process.execPath });
+  service.run = async (executable, args) => { calls.push(args); if (args[1] === 'venv') { const directory = join(args.at(-1), 'bin'); await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'python'), 'fixture'); } if (args[0] === '-u') return { demucs: '4.1.0', python: '3.13.0', cuda: true, hip: '7.1' }; };
+  const installed = await service.install(undefined, undefined, 'rocm');
+  assert.equal(installed.ready, true); assert.equal(installed.hip, '7.1');
+  assert.ok(calls.some(args => args.includes('--index-url') && args.includes('https://download.pytorch.org/whl/rocm7.1') && args.includes('torch==2.10.0+rocm7.1')));
+});
+
 test('点击一键安装只需原生确认，无需用户选择Python；取消不下载，选择已有环境先验证', async () => {
   const handlers = new Map(), sender = { mainFrame: { url: 'rpe://app/' } }, calls = [], service = { install: async (...args) => { calls.push(['install', ...args]); return { ready: true }; }, checkEnvironment: async () => { throw Error('not valid'); }, configure: async () => { calls.push(['configure']); } }; let response = 0, pickers = 0;
   installAudioSeparation({ ipcMain: { handle: (name, callback) => handlers.set(name, callback) }, service, origin: 'rpe://app', window: () => ({ webContents: sender }), dialog: { showMessageBox: async () => ({ response }), showOpenDialog: async () => { pickers++; return { canceled: false, filePaths: [process.execPath] }; } } });
   const handle = (action, event = { sender, senderFrame: sender.mainFrame }) => handlers.get('rpen-audio-separation')(event, { action });
-  assert.equal((await handle('install')).ok, true); assert.deepEqual(calls[0], ['install', undefined, undefined, false]); assert.equal(pickers, 0);
-  response = 2; assert.equal((await handle('install')).result, null); assert.equal(calls.length, 1);
-  assert.equal((await handle('choosePython')).ok, false); assert.equal(calls.length, 1); assert.equal((await handle('install', { sender: {}, senderFrame: {} })).ok, false);
+  assert.equal((await handle('install')).ok, true); assert.deepEqual(calls[0], ['install', undefined, undefined, 'cpu']); assert.equal(pickers, 0);
+  if (rocmAcceleratorSupported()) { response = 2; assert.equal((await handle('install')).ok, true); assert.deepEqual(calls[1], ['install', undefined, undefined, 'rocm']); }
+  response = rocmAcceleratorSupported() ? 3 : 2; assert.equal((await handle('install')).result, null); assert.equal(calls.length, rocmAcceleratorSupported() ? 2 : 1);
+  assert.equal((await handle('choosePython')).ok, false); assert.equal(calls.length, rocmAcceleratorSupported() ? 2 : 1); assert.equal((await handle('install', { sender: {}, senderFrame: {} })).ok, false);
 });
 
 test('Python工具可读取受限纯文本路径输出且不影响JSON推理消息', async context => {

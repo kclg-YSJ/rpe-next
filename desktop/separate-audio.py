@@ -18,7 +18,7 @@ def main():
     import torch
     if args.mode == "probe":
         from demucs.api import Separator
-        emit(kind="result", python=sys.version.split()[0], demucs=importlib.metadata.version("demucs"), cuda=torch.cuda.is_available())
+        emit(kind="result", python=sys.version.split()[0], demucs=importlib.metadata.version("demucs"), cuda=torch.cuda.is_available(), hip=getattr(torch.version, "hip", None))
         return
     import numpy as np
     import sphn
@@ -33,7 +33,7 @@ def main():
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available():
-        raise ValueError("CUDA is unavailable; select CPU or auto")
+        raise ValueError("CUDA/ROCm is unavailable; select CPU or auto")
     emit(kind="progress", stage="model", message="正在加载模型，首次使用可能下载模型文件")
 
     def progress(info):

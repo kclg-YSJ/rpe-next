@@ -45,7 +45,7 @@ export class AudioSourcesPanel {
     if (this.configuring) return; this.configuring = true; this.installLog = []; this.statusText = action === 'probe' ? t('audio-sources.s90d3741') : t('audio-sources.s2efab3d'); this.render();
     try {
       const info = await this.sources.separator.call(action);
-      if (info) { this.environmentInfo = info; this.statusText = info.ready ? t('audio-sources.sb37fb15', { p0: info.cuda ? t('audio-sources.s571404d') : 'CPU' }) : t('audio-sources.s2a60878') + info.message; }
+      if (info) { this.environmentInfo = info; this.statusText = info.ready ? t('audio-sources.sb37fb15', { p0: info.cuda ? (info.hip ? t('audio-sources.srocmavail') : t('audio-sources.s571404d')) : 'CPU' }) : t('audio-sources.s2a60878') + info.message; }
       else this.statusText = this.environmentInfo?.ready ? t('audio-sources.s4f7e77c') : t('audio-sources.sa878516');
     }
     finally { this.configuring = false; this.render(); }
@@ -89,7 +89,7 @@ export class AudioSourcesPanel {
     this.host.append(guide);
     const options = node('details'); options.open = this.expanded ?? false; options.ontoggle = () => { this.expanded = options.open; }; options.append(node('summary', t('audio-sources.s62f1e92')));
     const modelLabel = node('label', t('audio-sources.s1110f8d'), 'field'), model = node('select'); model.setAttribute('aria-label', t('audio-sources.s75ba4ea')); model.replaceChildren(...SEPARATION_MODELS.map(entry => new Option(entry.name, entry.id))); model.value = SEPARATION_MODELS.some(entry => entry.id === this.options.model) ? this.options.model : 'htdemucs'; model.onchange = () => { this.options.model = model.value; this.saveOptions(); }; modelLabel.append(model); options.append(modelLabel);
-    const deviceLabel = node('label', t('audio-sources.s37f8f29'), 'field'), device = node('select'); device.setAttribute('aria-label', t('audio-sources.s3fbb721')); device.replaceChildren(...[['auto', t('audio-sources.s4afad87')], ['cpu', 'CPU'], ['cuda', 'NVIDIA CUDA']].map(([value, text]) => new Option(text, value))); device.value = ['auto', 'cpu', 'cuda'].includes(this.options.device) ? this.options.device : 'auto'; device.onchange = () => { this.options.device = device.value; this.saveOptions(); }; deviceLabel.append(device); options.append(deviceLabel);
+    const deviceLabel = node('label', t('audio-sources.s37f8f29'), 'field'), device = node('select'); device.setAttribute('aria-label', t('audio-sources.s3fbb721')); device.replaceChildren(...[['auto', t('audio-sources.s4afad87')], ['cpu', 'CPU'], ['cuda', t('audio-sources.sgpudevice')]].map(([value, text]) => new Option(text, value))); device.value = ['auto', 'cpu', 'cuda'].includes(this.options.device) ? this.options.device : 'auto'; device.onchange = () => { this.options.device = device.value; this.saveOptions(); }; deviceLabel.append(device); options.append(deviceLabel);
     if (sources.separator.bridge) {
       const environment = node('div', '', 'audio-source-actions');
       for (const [label, action] of [[t('audio-sources.s7bdecac'), 'probe'], [t('audio-sources.sa735f51'), 'choosePython'], [t('audio-sources.sb6413a5'), 'installManual']]) { const control = this.button(label, () => this.environment(action)); control.disabled = this.configuring || sources.busy; environment.append(control); }
