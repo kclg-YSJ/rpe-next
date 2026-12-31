@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AudioMapperService, installAudioMapper } from '../desktop/audio-mapper.mjs';
+import { rocmAcceleratorSupported } from '../desktop/audio-setup.mjs';
 import { MAPPER_DEFAULTS, MAPPER_MODELS, MAPPER_SOURCE_REVISION, mapperTiming, selectMapperPeaks } from '../src/core/audio-mapper.mjs';
 import { AudioOnsets } from '../src/application/audio-onsets.mjs';
 import { LocalAudioMapper } from '../src/platform/audio-mapper.mjs';
@@ -55,6 +56,27 @@ test('Mapperatorinator生成Tap保留对齐与倍率，写入一次历史并允�
   const analyzed = (await execute('audio_analyze', args)).result; assert.deepEqual(analyzed.peaks.map(peak => peak.seconds), [.5, 1, 1.5]); assert.deepEqual(analyzed.peaks.map(peak => peak.beat), [.25, .75, 1.25]); assert.equal(requests[0].timing[0].seconds, .25);
   const tapArgs = { ...args, revision: adapter.revision(), division: 4, quantization: 'none' }; assert.equal((await execute('audio_taps', tapArgs)).result.added, 3); assert.deepEqual(session.notes.map(note => beatValue(note.startTime)), [.25, .75, 1.25]); session.travel('undo'); assert.equal(session.notes.length, 0); session.travel('redo'); assert.equal(session.notes.length, 3); session.travel('undo');
   await assert.rejects(execute('audio_taps', { ...tapArgs, revision: adapter.revision() }, { permission: 'ask', approve: async () => { await sources.select(id); return true; } }), /状态已变化/); assert.equal(session.notes.length, 0);
+});
+
+test('ROCm 节奏生成环境使用 rocm7.1 索引并记录 HIP 探测；对话框可选 AMD ROCm', async context => {
+  if (!rocmAcceleratorSupported()) return;
+  const root = await mkdtemp(join(tmpdir(), 'rpen-mapper-rocm-')); context.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'source/osuT5/osuT5/inference'), { recursive: true }); await writeFile(join(root, 'source/osuT5/osuT5/inference/processor.py'), '');
+  const calls = [], service = new AudioMapperService(root, { script: 'fixture' });
+  service.run = async (executable, args) => {
+    calls.push(args);
+    if (args[1] === 'venv') { const directory = join(args.at(-1), 'bin'); await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'python'), 'fixture'); }
+    if (args[2] === 'prepare') return { source: join(root, 'source'), slider: 'slider' };
+    if (args[2] === 'probe') return { engine: 'mapper', torch: '2.10.0+rocm7.1', cuda: true, hip: '7.1' };
+  };
+  const installed = await service.install(process.execPath, 'rocm');
+  assert.equal(installed.ready, true); assert.equal(installed.hip, '7.1');
+  assert.ok(calls.some(args => args.includes('--index-url') && args.includes('https://download.pytorch.org/whl/rocm7.1') && args.includes('torch==2.10.0') && args.includes('torchaudio==2.10.0')));
+  const handlers = new Map(), sender = { mainFrame: { url: 'rpe://app/' } }, selected = [];
+  const dialogService = { install: async (...args) => { selected.push(args); return { ready: true }; } };
+  installAudioMapper({ ipcMain: { handle: (name, callback) => handlers.set(name, callback) }, service: dialogService, origin: 'rpe://app', window: () => ({ webContents: sender }), dialog: { showMessageBox: async () => ({ response: 1 }), showOpenDialog: async () => ({ canceled: false, filePaths: [process.execPath] }) } });
+  const handled = await handlers.get('rpen-audio-mapper')({ sender, senderFrame: sender.mainFrame }, { action: 'install' });
+  assert.equal(handled.ok, true); assert.deepEqual(selected[0], [process.execPath, 'rocm']);
 });
 
 test('原生节奏缓存校验、参数隔离和损坏重建；安装只由受控主框架触发', async context => {

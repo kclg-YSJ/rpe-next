@@ -16,6 +16,21 @@ const packages = Object.freeze({
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const checkSignal = signal => { if (signal?.aborted) throw Object.assign(Error('环境安装已取消'), { name: 'AbortError' }); };
 
+export const TORCH_INDEX_URLS = Object.freeze({
+  cpu: 'https://download.pytorch.org/whl/cpu',
+  cuda: 'https://download.pytorch.org/whl/cu128',
+  rocm: 'https://download.pytorch.org/whl/rocm7.1',
+});
+
+export function torchAccelerator(value = 'cpu') {
+  if (value === true) return 'cuda';
+  return typeof value === 'string' && Object.hasOwn(TORCH_INDEX_URLS, value) ? value : 'cpu';
+}
+
+export function rocmAcceleratorSupported(platform = process.platform, arch = process.arch) {
+  return platform === 'linux' && arch === 'x64';
+}
+
 export function audioSetupTarget(platform = process.platform, arch = process.arch) {
   const entry = packages[platform + '/' + arch];
   return entry ? { filename: 'uv-' + entry[0], sha256: entry[1], platform, arch, pythonVersion: PYTHON_VERSION, url: `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${entry[0]}` } : null;

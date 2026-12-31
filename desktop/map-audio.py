@@ -21,6 +21,36 @@ def emit(**value):
     print(json.dumps(value, ensure_ascii=True), flush=True)
 
 
+def prefer_cached_hf_models(model_name, gamemode, use_base):
+    if model_name not in MODELS or gamemode not in (0, 3):
+        return
+    import os
+    hf_home = Path(os.environ["HF_HOME"]) if os.environ.get("HF_HOME") else Path.home() / ".cache" / "huggingface"
+    revision = MODELS[model_name][1]
+    local = hf_home / "rpen" / model_name / revision
+    names = ("config.json", "model.safetensors", "generation_config.json", "tokenizer.json")
+    required = [local / f"gamemode={gamemode}" / name for name in names]
+    if use_base:
+        required.extend(local / name for name in names)
+    if not all(path.is_file() for path in required):
+        return
+    try:
+        backbone = json.loads((local / "config.json").read_text(encoding="utf-8")).get("backbone_model_name", "")
+        for prefix in ("OliBomby/varwhisper", "OliBomby/nwhisper", "Tiger14n/ropewhisper"):
+            if backbone.startswith(prefix):
+                backbone = "openai/whisper" + backbone[len(prefix):]
+                break
+        if not backbone.startswith("openai/whisper"):
+            return
+        repo = hf_home / "hub" / ("models--" + backbone.replace("/", "--"))
+        commit = (repo / "refs" / "main").read_text(encoding="utf-8").strip()
+        if not (repo / "snapshots" / commit / "config.json").is_file():
+            return
+    except (OSError, ValueError, TypeError):
+        return
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+
 def extract_source(destination, repo, revision, skip_examples=False):
     directory = Path(destination).resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -77,12 +107,14 @@ def main():
     if args.mode == "prepare":
         prepare_source(args.source)
         return
+    request = json.loads(Path(args.request).read_text(encoding="utf-8")) if args.mode == "generate" else None
+    if request is not None:
+        prefer_cached_hf_models(request.get("model"), request.get("gamemode"), not request.get("timing"))
     import numpy as np
     import torch
     from scipy.signal import resample_poly
     from huggingface_hub import snapshot_download
     from huggingface_hub.constants import HF_HOME
-    request = json.loads(Path(args.request).read_text(encoding="utf-8")) if args.mode == "generate" else None
     inference = load_library(args.source, request["model"] if request else "v32")
     from osuT5.osuT5.model import Mapperatorinator
     from osuT5.osuT5.tokenizer import Tokenizer
@@ -91,7 +123,7 @@ def main():
     from osuT5.osuT5.dataset.data_utils import get_groups, normalize_audio_samples
     from slider import TimingPoint
     if args.mode == "probe":
-        emit(kind="result", engine="mapper", python=sys.version.split()[0], torch=torch.__version__, cuda=torch.cuda.is_available(), mps=torch.backends.mps.is_available(), revision=SOURCE_REVISION)
+        emit(kind="result", engine="mapper", python=sys.version.split()[0], torch=torch.__version__, cuda=torch.cuda.is_available(), hip=getattr(torch.version, "hip", None), mps=torch.backends.mps.is_available(), revision=SOURCE_REVISION)
         return
     rate, frames = request["sampleRate"], request["frames"]
     if not isinstance(rate, int) or not 8000 <= rate <= 192000 or not isinstance(frames, int) or not 0 < frames <= rate * 213:
@@ -127,7 +159,8 @@ def main():
     def load_checkpoint(folder):
         files = ["config.json", "model.safetensors", "generation_config.json", "tokenizer.json"]
         allowed = ([f"{folder}/{name}" for name in files] if folder else files) + ["README.md"]
-        checkpoint = Path(snapshot_download(repo_id=repo, revision=revision, allow_patterns=allowed, local_dir=Path(HF_HOME) / "rpen" / model_name / revision))
+        local = Path(HF_HOME) / "rpen" / model_name / revision
+        checkpoint = local if all((local / name).is_file() for name in allowed) else Path(snapshot_download(repo_id=repo, revision=revision, allow_patterns=allowed, local_dir=local))
         if folder:
             checkpoint = checkpoint / folder
         network = Mapperatorinator.from_pretrained(str(checkpoint), dtype=dtype, attn_implementation="sdpa", local_files_only=True).eval().to(device)

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AudioOnsetService, installAudioOnsets } from '../desktop/audio-onsets.mjs';
+import { rocmAcceleratorSupported } from '../desktop/audio-setup.mjs';
 import { LocalOnsetDetector, onsetAudioWindow } from '../src/platform/audio-onsets.mjs';
 import { selectOnsetPeaks, estimateOnsetBpms } from '../src/core/audio-onsets.mjs';
 import { AudioOnsets } from '../src/application/audio-onsets.mjs';
@@ -53,6 +54,26 @@ test('学习型采音共用谱面延迟与线倍率，切换音源使审批失�
   assert.deepEqual(analyzed.peaks.map(peak => peak.seconds), [.5, 1, 1.5]); assert.deepEqual(analyzed.peaks.map(peak => peak.beat), [.25, .75, 1.25]);
   const result = await execute('audio_taps', { ...args, revision: adapter.revision() }); assert.equal(result.result.added, 3); assert.deepEqual(session.notes.map(note => beatValue(note.startTime)), [.25, .75, 1.25]); session.travel('undo'); assert.equal(session.notes.length, 0); session.travel('redo'); assert.equal(session.notes.length, 3); session.travel('undo');
   await assert.rejects(execute('audio_taps', { ...args, revision: adapter.revision() }, { permission: 'ask', approve: async () => { await sources.select(id); return true; } }), /状态已变化/); assert.equal(session.notes.length, 0);
+});
+
+test('ROCm DDC 环境先安装 rocm7.1 PyTorch 并记录 HIP 探测；对话框可选 AMD ROCm', async context => {
+  if (!rocmAcceleratorSupported()) return;
+  const root = await mkdtemp(join(tmpdir(), 'rpen-onset-rocm-')); context.after(() => rm(root, { recursive: true, force: true }));
+  const calls = [], service = new AudioOnsetService(root, { script: 'fixture' });
+  service.run = async (executable, args) => {
+    calls.push(args);
+    if (args[1] === 'venv') { const directory = join(args.at(-1), 'bin'); await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'python'), 'fixture'); }
+    if (args[2] === 'probe') return { engine: 'ddc', version: '0.1', frameRate: 100, cuda: true, hip: '7.1' };
+  };
+  const installed = await service.install(process.execPath, 'rocm');
+  assert.equal(installed.ready, true); assert.equal(installed.hip, '7.1');
+  assert.ok(calls.some(args => args.includes('--index-url') && args.includes('https://download.pytorch.org/whl/rocm7.1') && args.includes('torch==2.10.0')));
+  assert.ok(calls.some(args => args.some(value => value.includes('ddc_onset/archive'))));
+  const handlers = new Map(), sender = { mainFrame: { url: 'rpe://app/' } }, selected = [];
+  const dialogService = { install: async (...args) => { selected.push(args); return { ready: true }; } };
+  installAudioOnsets({ ipcMain: { handle: (name, callback) => handlers.set(name, callback) }, service: dialogService, origin: 'rpe://app', window: () => ({ webContents: sender }), dialog: { showMessageBox: async () => ({ response: 2 }), showOpenDialog: async () => ({ canceled: false, filePaths: [process.execPath] }) } });
+  const handled = await handlers.get('rpen-audio-onsets')({ sender, senderFrame: sender.mainFrame }, { action: 'install' });
+  assert.equal(handled.ok, true); assert.deepEqual(selected[0], [process.execPath, 'rocm']);
 });
 
 test('原生模型只在完整上传后运行，复用并验证磁盘缓存，取消清理上传且IPC拒绝越权', async context => {

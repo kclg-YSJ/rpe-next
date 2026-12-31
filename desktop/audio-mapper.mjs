@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, rm, rename, lstat, stat } from 'node:fs/pro
 import { join, resolve, dirname, isAbsolute } from 'node:path';
 import { AudioOnsetService } from './audio-onsets.mjs';
 import { MAPPER_SOURCE_REVISION, MAPPER_MODELS, validateMapperSettings } from '../src/core/audio-mapper.mjs';
+import { TORCH_INDEX_URLS, torchAccelerator, rocmAcceleratorSupported } from './audio-setup.mjs';
 import { withAudioStorage } from './audio-storage.mjs';
 
 const VERSION = `mapper-${MAPPER_SOURCE_REVISION}-rhythm-v2`;
@@ -26,6 +27,8 @@ export class AudioMapperService extends AudioOnsetService {
   async install(basePython, gpu = false) {
     if (this.jobs.size || this.installing || this.beginning) throw Error('已有节奏生成或安装任务'); this.installing = true; this.installController = new AbortController(); const signal = this.installController.signal;
     try {
+      const accelerator = torchAccelerator(gpu);
+      if (accelerator === 'rocm' && !rocmAcceleratorSupported()) throw Error('当前平台不支持 AMD ROCm 加速');
       if (!isAbsolute(basePython) || !(await stat(basePython)).isFile()) throw Error('请选择 Python 可执行文件');
       const runtime = join(this.root, 'runtime'), temporary = join(this.dataRoot, 'temp'); await mkdir(temporary, { recursive: true });
       const env = this.environment();
@@ -33,7 +36,7 @@ export class AudioMapperService extends AudioOnsetService {
       const python = join(runtime, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
       const prepared = await this.run(python, ['-u', this.script, 'prepare', '--source', join(this.root, 'source')], { signal, id: 'environment', env });
       if (!prepared?.source || !prepared.slider) throw Error('推理源码未准备完成');
-      const torchIndex = process.platform === 'darwin' ? [] : ['--index-url', gpu ? 'https://download.pytorch.org/whl/cu128' : 'https://download.pytorch.org/whl/cpu'];
+      const torchIndex = process.platform === 'darwin' ? [] : ['--index-url', TORCH_INDEX_URLS[accelerator]];
       await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', ...torchIndex, 'torch==2.10.0', 'torchaudio==2.10.0'], { signal, id: 'environment', env });
       await this.run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', prepared.slider, 'transformers==4.57.3', 'hydra-core==1.3.2', 'pandas==2.3.3', 'accelerate==1.12.0', 'rosu-pp-py==3.1.0', 'einops==0.8.1', 'pydub==0.25.1', 'scipy>=1.11,<2', 'numpy>=1.26,<3'], { signal, id: 'environment', env });
       await this.configureExisting(python, prepared.source); return this.probe();
@@ -81,7 +84,11 @@ export function installAudioMapper({ ipcMain, service, origin, window: getWindow
       return await withAudioStorage(service, async () => {
         if (action === 'install' || action === 'choosePython') {
           let gpu = false;
-          if (action === 'install') { const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '安装独立 Mapperatorinator 环境？', detail: '选择 Python 3.10–3.12，新建推理环境。NVIDIA 加速需下载数 GB；首次生成另行下载所选模型。音频留在本机。', buttons: ['NVIDIA 加速', 'CPU', '取消'], defaultId: 1, cancelId: 2 }); if (answer.response === 2) return { ok: true, result: null }; gpu = answer.response === 0; }
+          if (action === 'install') {
+            const rocmAvailable = rocmAcceleratorSupported(), buttons = ['NVIDIA 加速', ...(rocmAvailable ? ['AMD ROCm 加速'] : []), 'CPU', '取消'], cancelIndex = buttons.length - 1, cpuIndex = cancelIndex - 1;
+            const detail = '选择 Python 3.10–3.12，新建推理环境。' + (rocmAvailable ? 'NVIDIA 或 AMD ROCm 加速需下载数 GB；' : 'NVIDIA 加速需下载数 GB；') + '首次生成另行下载所选模型。音频留在本机。';
+            const answer = await dialog.showMessageBox(getWindow(), { type: 'question', message: '安装独立 Mapperatorinator 环境？', detail, buttons, defaultId: cpuIndex, cancelId: cancelIndex }); if (answer.response === cancelIndex) return { ok: true, result: null }; gpu = answer.response === 0 ? 'cuda' : rocmAvailable && answer.response === 1 ? 'rocm' : 'cpu';
+          }
           const selected = await dialog.showOpenDialog(getWindow(), { title: '选择 Python 可执行文件', properties: ['openFile'] }); if (selected.canceled) return { ok: true, result: null };
           if (action === 'install') return { ok: true, result: await service.install(selected.filePaths[0], gpu) };
           const source = await dialog.showOpenDialog(getWindow(), { title: '选择 Mapperatorinator 源码根目录', properties: ['openDirectory'] }); if (source.canceled) return { ok: true, result: null };
